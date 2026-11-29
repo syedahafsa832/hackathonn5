@@ -436,8 +436,7 @@ class EmailPoller:
                             processed_count += 1
                             ticket_id = result.get("ticket_id") if isinstance(result, dict) else None
                             logger.info(
-                                f"[email_filter] ticket_created ticket_id={ticket_id} brand_id={brand_id}; "
-                                "sender and Gmail message identifiers omitted."
+                                "[email_filter] ticket_created; sender, brand, and Gmail message identifiers omitted."
                             )
                     except Exception:
                         failure_count += 1
