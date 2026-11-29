@@ -385,19 +385,31 @@ def test_agentic_inventory_lookup_fails_closed_without_tenant_brands():
 
 
 def test_legacy_agentic_execute_action_never_returns_fake_success():
+    previous = app.dependency_overrides.get(get_current_tenant)
     app.dependency_overrides[get_current_tenant] = _as_tenant_a
-    resp = client.post("/api/agentic/execute-action", json={
-        "action_id": "demo-action",
-        "action_type": "refund",
-    })
-    assert resp.status_code == 410
-    assert resp.json()["detail"].startswith("This legacy demo endpoint is retired")
-    assert "success" not in resp.json()
+    try:
+        resp = client.post("/api/agentic/execute-action", json={
+            "action_id": "demo-action",
+            "action_type": "refund",
+        })
+        assert resp.status_code == 410
+        assert resp.json()["detail"].startswith("This legacy demo endpoint is retired")
+        assert "success" not in resp.json()
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_current_tenant, None)
+        else:
+            app.dependency_overrides[get_current_tenant] = previous
 
 
 def test_legacy_agentic_execute_action_requires_authentication():
-    resp = client.post("/api/agentic/execute-action", json={
-        "action_id": "demo-action",
-        "action_type": "refund",
-    })
-    assert resp.status_code == 401
+    previous = app.dependency_overrides.pop(get_current_tenant, None)
+    try:
+        resp = client.post("/api/agentic/execute-action", json={
+            "action_id": "demo-action",
+            "action_type": "refund",
+        })
+        assert resp.status_code == 401
+    finally:
+        if previous is not None:
+            app.dependency_overrides[get_current_tenant] = previous
