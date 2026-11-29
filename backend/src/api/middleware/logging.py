@@ -73,13 +73,14 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                 user_email=getattr(tenant, "email", None),
             )
 
-        # Calculate duration
+        # Calculate duration and extract only the scalar response status.
         duration = time.time() - start_time
+        status_code = response.status_code
 
-        # Log response
-        logger.info(f"[{request_id}] {response.status_code} - {duration:.2f}s", extra={
+        # Log response without retaining the response object or payload.
+        logger.info(f"[{request_id}] {status_code} - {duration:.2f}s", extra={
             'request_id': request_id,
-            'status_code': response.status_code,
+            'status_code': status_code,
             'duration': duration
         })
 
