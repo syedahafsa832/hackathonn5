@@ -265,7 +265,7 @@ BEGIN
     DELETE FROM public.email_quarantine AS q
     -- Pending means a merchant still needs to review this case. Retention
     -- expiry is not permission to discard an unresolved human-review item.
-    WHERE q.status <> 'pending'
+    WHERE lower(COALESCE(q.status, '')) <> 'pending'
       AND (
        q.expires_at < now()
        OR q.created_at < now() - make_interval(
