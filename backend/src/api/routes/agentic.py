@@ -145,15 +145,16 @@ Respond in JSON format only:
         }
 
         response = requests.post(MISTRAL_API_URL, json=payload, headers=headers, timeout=30)
+        status_code = response.status_code
 
-        if response.status_code == 200:
+        if status_code == 200:
             result = response.json()
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "{}")
             import json
             extracted = json.loads(content)
             return extracted
         else:
-            logger.error(f"Mistral API request failed; status_code={response.status_code}; response body omitted.")
+            logger.error(f"Mistral API request failed; status_code={status_code}; response body omitted.")
             # Return fallback extraction
             return {
                 "intent": "refund",
