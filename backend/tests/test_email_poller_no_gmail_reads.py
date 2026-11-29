@@ -37,3 +37,12 @@ def test_gmail_service_oauth_scope_is_send_only():
     ]
     with pytest.raises(ValueError, match="inbox access is retired"):
         BrandGmailService().get_auth_url("test-brand")
+
+
+def test_backend_images_do_not_package_the_legacy_global_gmail_reader():
+    from pathlib import Path
+
+    repository_root = Path(__file__).resolve().parents[2]
+    for dockerfile in (repository_root / "Dockerfile", repository_root / "backend" / "Dockerfile"):
+        assert dockerfile.exists()
+        assert "COPY production /app/production" not in dockerfile.read_text(encoding="utf-8")
