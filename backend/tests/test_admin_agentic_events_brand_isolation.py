@@ -337,3 +337,47 @@ def test_shopify_domain_fallback_never_returns_another_tenants_brand():
     assert result is not None
     assert BRAND_B not in result  # owned by tenant B — must never leak to tenant A
     assert BRAND_A in result  # unclaimed (tenant_id is None) — safe to self-heal
+
+
+
+def test_agentic_inventory_lookup_is_scoped_to_tenant_owned_products():
+    import asyncio
+    from src.api.routes.agentic import check_inventory
+
+    calls = []
+
+    def fake_select(table, params=None):
+        params = params or {}
+        calls.append((table, params))
+        if table == "products":
+            assert params.get("store_id") == f"in.({BRAND_A})"
+            return [{"shopify_id": 101}, {"shopify_id": None}]
+        if table == "product_variants":
+            assert params.get("shopify_product_id") == "in.(101)"
+            assert params.get("option1") == "eq.XL"
+            return [{
+                "shopify_variant_id": 901,
+                "title": "Example Shirt - XL",
+                "inventory_quantity": 3,
+            }]
+        raise AssertionError(f"Unexpected table queried: {table}")
+
+    with patch("src.lib.supabase_client.supabase_select", side_effect=fake_select):
+        result = asyncio.run(check_inventory("Size XL", "1001", brand_ids=[BRAND_A]))
+
+    assert result is not None
+    assert result.item_id == "901"
+    assert result.available_quantity == 3
+    assert result.in_stock is True
+    assert [call[0] for call in calls] == ["products", "product_variants"]
+
+
+def test_agentic_inventory_lookup_fails_closed_without_tenant_brands():
+    import asyncio
+    from src.api.routes.agentic import check_inventory
+
+    with patch("src.lib.supabase_client.supabase_select") as mock_select:
+        result = asyncio.run(check_inventory("Size M", "1001", brand_ids=[]))
+
+    assert result is None
+    mock_select.assert_not_called()
