@@ -25,6 +25,7 @@ PROTECTED_MODULES = (
     "src/services/system_email_service.py",
     "src/lib/supabase_client.py",
     "src/api/middleware/logging.py",
+    "src/services/admin_alert_service.py",
     "src/services/shopify_service.py",
     "src/services/tools.py",
     "src/services/shopify_sync.py",
@@ -153,3 +154,13 @@ def test_cloudflare_inbound_worker_logs_never_include_email_envelopes_or_error_t
     for call in log_calls:
         assert not any(value in call for value in forbidden), call
     assert "response.text()" not in worker
+
+
+def test_critical_error_alerts_use_route_templates_and_no_identity_or_traceback():
+    middleware = (BACKEND / "src/api/middleware/logging.py").read_text(encoding="utf-8")
+    assert "request.url.path" not in middleware
+    assert 'route_template = getattr(route, "path"' in middleware
+    assert "error_message=str(exc)" not in middleware
+    assert "traceback.format_exc()" not in middleware
+    assert "tenant_id=getattr" not in middleware
+    assert "user_email=getattr" not in middleware
