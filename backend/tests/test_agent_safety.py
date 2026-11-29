@@ -17,6 +17,7 @@ os.environ.setdefault("SUPABASE_URL", "http://localhost")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test")
 
 from src.agent.customer_success_agent import (  # noqa: E402
+    CustomerSuccessAgent,
     _enforce_no_unconfirmed_action_success,
     _enforce_human_handoff_request,
     _label_human_request_escalation_reason,
@@ -550,3 +551,14 @@ def test_refund_and_cancel_authoritative_behavior_unchanged_after_reship_restore
     }
     pending_result = _enforce_no_unconfirmed_action_success(pending_structured, authoritative_action_type="refund")
     assert pending_result["escalate"] is False
+
+
+
+def test_generic_agent_fallback_does_not_persist_raw_exception_text():
+    agent = object.__new__(CustomerSuccessAgent)
+    result = agent._get_fallback_response(
+        "provider response contained customer@example.com and raw prompt text"
+    )
+    assert "customer@example.com" not in result["escalation_reason"]
+    assert "raw prompt text" not in result["escalation_reason"]
+    assert "internal processing error" in result["escalation_reason"].lower()
