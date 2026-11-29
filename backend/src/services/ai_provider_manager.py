@@ -68,7 +68,7 @@ def _deepseek_invocation_count() -> int:
         value = supabase_get_setting(DEEPSEEK_USAGE_SETTING_KEY)
         return int(value.get("count", 0)) if value else 0
     except Exception as e:
-        logger.error(f"[AI_PROVIDER][DeepSeek] Failed to read invocation count, treating as 0: {e}")
+        logger.error(f"[AI_PROVIDER][DeepSeek] Failed to read invocation count; error_type={type(e).__name__}; treating as 0")
         return 0
 
 
@@ -80,7 +80,7 @@ def _record_deepseek_invocation() -> int:
     try:
         supabase_set_setting(DEEPSEEK_USAGE_SETTING_KEY, {"count": count})
     except Exception as e:
-        logger.error(f"[AI_PROVIDER][DeepSeek] Failed to persist invocation count: {e}")
+        logger.error(f"[AI_PROVIDER][DeepSeek] Failed to persist invocation count; error_type={type(e).__name__}")
     return count
 
 # Embeddings: same Mistral account family as chat, so every configured
