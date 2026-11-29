@@ -471,7 +471,7 @@ class UnifiedMessageProcessor:
                 customer["history"] = _history
 
             t_ai_start = time.monotonic()
-            logger.info(f"[PROCESSOR] Generating AI response (tenant_id={tenant_id})...")
+            logger.info("[PROCESSOR] Generating AI response; tenant identifier omitted.")
 
             # Reuses the agent's existing on_progress emission points (order
             # lookup, eligibility check, policy verified, ...) - previously
@@ -818,7 +818,7 @@ class UnifiedMessageProcessor:
                     })
                     await _log_ticket_event(early_ticket_id, store_id, "escalated", "Escalated after an unexpected processing error", status="failed")
                 except Exception as update_err:
-                    logger.error(f"[PROCESSOR] Could not mark ticket {early_ticket_id} escalated after crash; error_type={type(update_err).__name__}")
+                    logger.error(f"[PROCESSOR] Could not mark interrupted ticket escalated; error_type={type(update_err).__name__}; identifier omitted.")
             return {"ticket_id": early_ticket_id, "status": "error", "error": str(e)}
 
     async def retry_pending_response(self, retry_row: Dict[str, Any]) -> Dict[str, Any]:
@@ -1383,7 +1383,7 @@ class UnifiedMessageProcessor:
                             else:
                                 _thread_id = _ticket.get("gmail_thread_id")
                         logger.info(
-                            f"[EMAIL] Sending via brand Gmail for store_id={store_id}; "
+                            "[EMAIL] Sending via brand Gmail; store and account identifiers omitted; "
                             "account address and thread identifiers omitted from logs."
                         )
                         forwarding_mode = brand.get("email_ingestion_mode") == "forwarding"
@@ -1393,7 +1393,7 @@ class UnifiedMessageProcessor:
                         )
                         if not has_send_access:
                             logger.warning(
-                                f"[EMAIL] Gmail send capability is not connected for brand {store_id}; "
+                                "[EMAIL] Gmail send capability is not connected; "
                                 "reply remains a draft."
                             )
                             result = {"status": "failed"}
