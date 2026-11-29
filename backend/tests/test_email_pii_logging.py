@@ -21,6 +21,7 @@ PROTECTED_MODULES = (
     "src/services/tracking_service.py",
     "src/services/return_actions_integration.py",
     "src/lib/supabase_client.py",
+    "src/api/middleware/logging.py",
 )
 
 UNSAFE_NAMES = {
@@ -33,14 +34,45 @@ UNSAFE_NAMES = {
     "query", "raw_content", "order_block", "action_context", "order_id",
     "_tn", "_prior_order_id", "tracking_number", "sender_email",
     "order_owner_email", "ticket_id", "action_id",
-    "params", "match", "resp", "response",
+    "params", "match", "resp", "response", "host", "port", "client_host", "client_port", "ip_address",
 }
 
 
 class UnsafeLogVisitor(ast.NodeVisitor):
+    SAFE_EXCEPTION_NAMES = (
+        "e", "exc", "error", "fetch_err", "ts_err", "early_err",
+        "tenant_error", "status_err", "loop_err", "update_err",
+        "brand_err", "thread_err", "_style_err", "_se", "_pve",
+        "_te", "_tce", "_wce", "_pae", "_oe", "_rag_err",
+        "progress_err", "_ae",
+    )
+
     def __init__(self, relative):
         self.relative = relative
         self.violations = []
+
+    def _check_expression(self, expression, line):
+        # Boolean/length-only diagnostics reveal no underlying value.
+        if (
+            isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id in {"bool", "len"}
+        ):
+            return
+
+        names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
+        rendered = ast.unparse(expression)
+        # Exception classes are safe diagnostic metadata; exception text is not.
+        for exception_name in self.SAFE_EXCEPTION_NAMES:
+            if f"type({exception_name}).__name__" in rendered:
+                names.discard(exception_name)
+        unsafe = sorted(names.intersection(UNSAFE_NAMES))
+        if unsafe:
+            self.violations.append(
+                f"{self.relative}:{line} logs variables {unsafe}"
+            )
+        if "gmail_email" in rendered or "gmail_message_id" in rendered:
+            self.violations.append(f"{self.relative}:{line} logs Gmail identifiers")
 
     def visit_Call(self, node):
         func = node.func
@@ -54,43 +86,14 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                 if isinstance(arg, ast.JoinedStr):
                     for part in arg.values:
                         if isinstance(part, ast.FormattedValue):
-                            names = {n.id for n in ast.walk(part.value) if isinstance(n, ast.Name)}
-                            # Logging only whether a reply exists is safe; never
-                            # interpolate the reply body itself.
-                            if (
-                                isinstance(part.value, ast.Call)
-                                and isinstance(part.value.func, ast.Name)
-                                and part.value.func.id == "bool"
-                            ):
-                                # A boolean presence/status indicator is safe;
-                                # the underlying customer field is not printed.
-                                names.clear()
-                            # Only a scalar length may be logged, never the
-                            # email/order/action content whose length is measured.
-                            if (
-                                isinstance(part.value, ast.Call)
-                                and isinstance(part.value.func, ast.Name)
-                                and part.value.func.id == "len"
-                            ):
-                                names.clear()
-                            rendered = ast.unparse(part.value)
-                            # A typed exception name is safe; raw exception text
-                            # can echo customer content or provider request data.
-                            for exception_name in (
-                                "e", "exc", "error", "fetch_err", "ts_err",
-                                "early_err", "tenant_error", "status_err",
-                                "loop_err", "update_err", "brand_err", "thread_err",
-                                "_style_err", "_se", "_pve", "_te", "_tce",
-                                "_wce", "_pae", "_oe", "_rag_err", "progress_err", "_ae",
-                            ):
-                                if f"type({exception_name}).__name__" in rendered:
-                                    names.discard(exception_name)
-                            if names.intersection(UNSAFE_NAMES):
-                                self.violations.append(
-                                    f"{self.relative}:{node.lineno} logs variables {sorted(names.intersection(UNSAFE_NAMES))}"
-                                )
-                            if "gmail_email" in rendered or "gmail_message_id" in rendered:
-                                self.violations.append(f"{self.relative}:{node.lineno} logs Gmail identifiers")
+                            self._check_expression(part.value, node.lineno)
+                else:
+                    # Also inspect %-style and structured logger arguments:
+                    # logger.info("customer=%s", customer_email).
+                    self._check_expression(arg, node.lineno)
+            for keyword in node.keywords:
+                if keyword.arg == "extra":
+                    self._check_expression(keyword.value, node.lineno)
         self.generic_visit(node)
 
 
