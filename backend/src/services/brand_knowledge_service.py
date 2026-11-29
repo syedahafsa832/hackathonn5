@@ -230,7 +230,7 @@ class BrandKnowledgeService:
                 return {"success": False, "error": "Failed to generate embeddings"}
 
         except Exception as e:
-            logger.error(f"[KB] Upload error: {e}")
+            logger.error(f"[KB] Upload failed; error_type={type(e).__name__}")
             return {"success": False, "error": str(e)}
 
     async def update_source_content(
@@ -322,7 +322,7 @@ class BrandKnowledgeService:
             }
 
         except Exception as e:
-            logger.error(f"[KB] Update error: {e}")
+            logger.error(f"[KB] Update failed; error_type={type(e).__name__}")
             return {"success": False, "error": str(e)}
 
     async def get_source_content(self, brand_id: str, source_id: str) -> Optional[str]:
@@ -355,7 +355,7 @@ class BrandKnowledgeService:
             )
             return sources or []
         except Exception as e:
-            logger.error(f"[KB] Error fetching sources: {e}")
+            logger.error(f"[KB] Fetching sources failed; error_type={type(e).__name__}")
             return []
 
     async def delete_source(self, brand_id: str, source_id: str) -> Dict[str, Any]:
@@ -382,7 +382,7 @@ class BrandKnowledgeService:
             return {"success": True}
 
         except Exception as e:
-            logger.error(f"[KB] Delete error: {e}")
+            logger.error(f"[KB] Delete failed; error_type={type(e).__name__}")
             return {"success": False, "error": str(e)}
 
     @staticmethod
@@ -416,7 +416,7 @@ class BrandKnowledgeService:
                 "match_count": max(top_k * 10, 100),
             })
         except Exception as e:
-            logger.error(f"[KB] match_brand_rag_chunks_fts RPC failed for brand {brand_id}: {e}")
+            logger.error(f"[KB] Full-text RAG RPC failed for brand_id={brand_id}; error_type={type(e).__name__}")
             return None
         if raw_results is None:
             return None
@@ -487,7 +487,7 @@ class BrandKnowledgeService:
                     "match_count": max(top_k * 10, 100)
                 })
             except Exception as e:
-                logger.error(f"[KB] match_brand_rag_chunks RPC failed for brand {brand_id}: {e} - falling back to Postgres full-text search")
+                logger.error(f"[KB] Vector RAG RPC failed for brand_id={brand_id}; error_type={type(e).__name__}; falling back to full-text search")
                 return await self._fts_fallback(brand_id, query, top_k)
 
             results = [r for r in (raw_results or []) if not _is_low_value_policy_chunk(r)][:top_k]
@@ -499,7 +499,7 @@ class BrandKnowledgeService:
             return self._format_context(results), "ok"
 
         except Exception as e:
-            logger.error(f"[KB] Context retrieval error: {e}")
+            logger.error(f"[KB] Context retrieval failed; error_type={type(e).__name__}")
             return "", "unavailable"
 
     async def get_brand_context(
@@ -553,7 +553,7 @@ class BrandKnowledgeService:
             return results or []
 
         except Exception as e:
-            logger.error(f"[KB] Search error: {e}")
+            logger.error(f"[KB] Search failed; error_type={type(e).__name__}")
             return []
 
 
