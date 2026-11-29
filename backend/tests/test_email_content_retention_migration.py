@@ -64,3 +64,17 @@ def test_retention_runs_on_a_schedule_without_purging_during_migration():
     # itself. A deployment must not immediately delete any existing tickets.
     scheduled_calls = sql.count("SELECT public.purge_expired_email_support_content();")
     assert scheduled_calls == 1  # scheduled command only
+
+
+def test_retention_migration_scrubs_historical_raw_exception_text():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    assert "UPDATE public.ai_response_retries" in sql
+    assert "SET last_error = CASE lower(COALESCE(status, ''))" in sql
+    assert "'provider_retry_pending'" in sql
+    assert "'provider_retry_processing'" in sql
+    assert "'provider_retry_exhausted'" in sql
+    assert "'provider_retry_cancelled'" in sql
+    assert "WHERE last_error IS NOT NULL" in sql
+    assert "UPDATE public.tickets" in sql
+    assert "WHERE escalation_reason ILIKE 'System error:%'" in sql
+    assert "An internal processing error occurred. Human review is required." in sql
