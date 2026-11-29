@@ -41,7 +41,7 @@ class RAGEngine:
         """
         try:
             if not self._tenant_has_kb_docs(tenant_id):
-                logger.info(f"[RAG] Tenant {tenant_id} has no knowledge base documents — skipping embedding call")
+                logger.info("[RAG] No knowledge base documents found for tenant; identifier omitted.")
                 return ""
 
             # Generate embedding for query
@@ -58,7 +58,7 @@ class RAGEngine:
             })
 
             if not results:
-                logger.info(f"[RAG] No matching context for tenant {tenant_id}")
+                logger.info("[RAG] No matching knowledge-base context found; tenant identifier omitted.")
                 return ""
 
             # Format context
