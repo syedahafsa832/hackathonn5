@@ -1101,7 +1101,7 @@ class CustomerSuccessAgent:
                         else:
                             sizing_context = "\nNeed a bit more info to pin down the perfect size."
                     except Exception as e:
-                        logger.error(f"Sizing engine error: {e}")
+                        logger.error(f"Sizing engine failed; error_type={type(e).__name__}")
                         sizing_context = ""
                 else:
                     sizing_context = "\nNeed height and weight to give a proper recommendation."
@@ -1147,7 +1147,7 @@ class CustomerSuccessAgent:
                             _examples = await asyncio.to_thread(get_uploaded_example_snippets, _b[0]["id"]) if _active_style is not None else None
                             _style_block = build_style_prompt_block(_active_style, _examples)
                         except Exception as _style_err:
-                            logger.warning(f"[Agent] Reply Style resolution failed: {_style_err}")
+                            logger.warning(f"[Agent] Reply Style resolution failed; error_type={type(_style_err).__name__}")
                         if _b[0].get("shopify_connected") or _b[0].get("shopify_access_token"):
                             _brand_shopify_domain = _b[0].get("shopify_domain")
                             _raw = _b[0].get("shopify_access_token") or ""
@@ -1156,7 +1156,7 @@ class CustomerSuccessAgent:
                         _brand_aftership_key = resolve_aftership_api_key(_b[0])
                         logger.info(f"[Agent] Brand found: name={_brand_name}, domain={_brand_shopify_domain}, aftership={'set' if _brand_aftership_key else 'not set'}")
                 except Exception as _se:
-                    logger.warning(f"[Agent] Brand lookup failed (non-blocking): {_se}")
+                    logger.warning(f"[Agent] Brand lookup failed (non-blocking); error_type={type(_se).__name__}")
 
             # Only meaningful once we actually resolved a real brand name -
             # "our store" is just the unresolved-brand placeholder above, not
@@ -1276,7 +1276,7 @@ class CustomerSuccessAgent:
                             if tool_results["order_status"].get("success"):
                                 await _emit("order_found", "Shopify order found")
                     except Exception as _pve:
-                        logger.warning(f"[Agent] Pending identity-verification lookup failed (non-blocking): {_pve}")
+                        logger.warning(f"[Agent] Pending identity-verification lookup failed (non-blocking); error_type={type(_pve).__name__}")
 
             # Recommendation intent is checked first so a message like "Do you
             # have anything like the Galactic Space Boots?" is recognized as
@@ -1635,13 +1635,13 @@ class CustomerSuccessAgent:
                                 else:
                                     _shipment_entry["failure_reason"] = get_last_failure_reason()
                                     _any_missing_data = True
-                                logger.info(f"[Agent] Aftership tracking fetched for {_tn}: status={(_info or {}).get('status')}")
+                                logger.info(f"[Agent] Aftership tracking fetched; status={(_info or {}).get('status')}")
                             except Exception as _te:
-                                logger.warning(f"[Agent] Aftership call failed for {_tn} (non-blocking): {_te}")
+                                logger.warning(f"[Agent] Aftership call failed (non-blocking); error_type={type(_te).__name__}")
                                 _shipment_entry["failure_reason"] = "TRACKING_PROVIDER_ERROR"
                                 _any_missing_data = True
                         else:
-                            logger.info(f"[Agent] Carrier '{_tc}' not in Aftership map for {_tn} — skipping live tracking")
+                            logger.info(f"[Agent] Carrier not in Aftership map — skipping live tracking")
                             _shipment_entry["failure_reason"] = CARRIER_UNKNOWN
                             _any_missing_data = True
                         _shipments.append(_shipment_entry)
@@ -1708,11 +1708,11 @@ class CustomerSuccessAgent:
                                     tracking_company=order.get("tracking_company"),
                                 )
                         except Exception as _tce:
-                            logger.warning(f"[Agent] Tracking context build failed (non-blocking): {_tce}")
+                            logger.warning(f"[Agent] Tracking context build failed (non-blocking); error_type={type(_tce).__name__}")
                             _tracking_ctx = ""
                         order_block = _build_order_context(order, tracking_context=_tracking_ctx)
                         tool_context += order_block + "\n"
-                        logger.info(f"[Agent] Order context built:\n{order_block}")
+                        logger.info(f"[Agent] Order context built; chars={len(order_block)}; order details omitted from logs.")
 
                         # Deterministic cancellation-window check: a plain
                         # question like "can I cancel? it was placed
@@ -1745,7 +1745,7 @@ class CustomerSuccessAgent:
                                             "'might still' be within the window - the timestamps prove it isn't.\n"
                                         )
                             except Exception as _wce:
-                                logger.warning(f"[Agent] Cancellation window check failed (non-blocking): {_wce}")
+                                logger.warning(f"[Agent] Cancellation window check failed (non-blocking); error_type={type(_wce).__name__}")
                     elif order.get("ownership_mismatch"):
                         # A real order was found in Shopify, but the identity
                         # on this conversation doesn't match it - never
@@ -1931,7 +1931,7 @@ class CustomerSuccessAgent:
                             "status": _pa.get("status"),
                         }
                 except Exception as _pae:
-                    logger.warning(f"[Agent] Pending-action lookup failed (continuing without it): {_pae}")
+                    logger.warning(f"[Agent] Pending-action lookup failed (continuing without it); error_type={type(_pae).__name__}")
 
             _intent_result = _NO_ACTION if _is_catalog_query else await _intent_detector.detect(
                 query, pending_action_context=_pending_action_context
@@ -1954,11 +1954,11 @@ class CustomerSuccessAgent:
                     _prior_order_id = _t_rows2[0].get("detected_order_id") if _t_rows2 else None
                     if _prior_order_id:
                         _intent_result.order_id = str(_prior_order_id)
-                        logger.info(f"[ReturnActions] Reused order #{_prior_order_id} from conversation history for {_intent_result.action_type}")
+                        logger.info(f"[ReturnActions] Reused prior order reference from conversation history for action_type={_intent_result.action_type}")
                 except Exception as _oe:
-                    logger.warning(f"[Agent] Could not backfill order_id from conversation history (continuing without it): {_oe}")
+                    logger.warning(f"[Agent] Could not backfill order_id from conversation history; error_type={type(_oe).__name__}")
             if _intent_result.has_action:
-                logger.info(f"[ReturnActions] Intent detected: {_intent_result.action_type} (order={_intent_result.order_id}, source={_intent_result.source})")
+                logger.info(f"[ReturnActions] Intent detected: action_type={_intent_result.action_type}, source={_intent_result.source}; order identifier omitted.")
                 action_result = await return_actions.handle_return_intent(
                     query=query,
                     customer_info=customer_info,
@@ -1970,7 +1970,7 @@ class CustomerSuccessAgent:
                     on_progress=on_progress,
                 )
                 action_context = action_result.get("action_context", "")
-                logger.info(f"[ReturnActions] Action context: {action_context[:200] if action_context else 'EMPTY'}")
+                logger.info(f"[ReturnActions] Action context prepared; present={bool(action_context)}, chars={len(action_context or '')}; content omitted.")
                 tool_results["return_action"] = action_result
                 action_taken = action_result.get("staged")
                 duplicate_action = action_result.get("duplicate_of_existing_action")
@@ -2021,7 +2021,7 @@ class CustomerSuccessAgent:
             try:
                 rag_context = await brand_knowledge_service.get_brand_context(store_id, query) if _needs_rag else ""
             except Exception as _rag_err:
-                logger.error(f"[Agent] RAG retrieval raised unexpectedly (isolated, continuing without it): {_rag_err}")
+                logger.error(f"[Agent] RAG retrieval raised unexpectedly (isolated, continuing without it); error_type={type(_rag_err).__name__}")
                 rag_context = ""
             logger.info(f"[Agent] RAG context retrieved: {len(rag_context)} chars")
 
@@ -2061,7 +2061,7 @@ class CustomerSuccessAgent:
                     ),
                 )
             except AllProvidersFailedError as api_error:
-                logger.error(f"[Agent] All AI providers failed: {api_error}")
+                logger.error(f"[Agent] All AI providers failed; attempt_count={len(api_error.attempts)}")
                 return self._get_provider_failure_response(
                     brand_name=_brand_name, agent_name=_agent_name, email_signature=_email_signature,
                     send_customer_fallback=_provider_outage_fallback_enabled,
@@ -2092,9 +2092,9 @@ class CustomerSuccessAgent:
                 # Log the full raw content so the next occurrence shows what
                 # every other field actually contained.
                 if not (structured.get("reply_body") or "").strip():
-                    logger.error(f"[Agent] Empty reply_body in otherwise-valid JSON. Raw content: {raw_content}")
+                    logger.error("[Agent] Empty reply_body in otherwise-valid JSON; raw model response omitted from logs.")
             except json.JSONDecodeError as e:
-                logger.error(f"Failed to parse JSON response: {e}. Raw content: {raw_content[:500]}")
+                logger.error(f"Failed to parse AI JSON response; error_type={type(e).__name__}; raw response omitted from logs.")
                 return self._get_fallback_response(f"JSON parse error: {str(e)}", brand_name=_brand_name, agent_name=_agent_name, email_signature=_email_signature)
 
             # 4. Confidence Calculation - Be more lenient
@@ -2211,11 +2211,10 @@ class CustomerSuccessAgent:
                 # non-customer-identifying text only.
                 logger.error(
                     "[Agent][DIAG] Empty reply_body before fallback substitution | "
-                    f"ticket_id={ticket_id!r} provider={provider_label!r} model={_model!r} "
+                    f"provider={provider_label!r} model={_model!r} "
                     f"provider_attempts={(_ai_usage or {}).get('attempts')!r} "
-                    f"history_present={bool(customer_info.get('history'))} "
-                    f"structured={structured!r} "
-                    f"raw_content={(raw_content or '')[:2000]!r}"
+                    f"history_present={bool(customer_info.get('history'))}; "
+                    "structured and raw model content omitted."
                 )
                 reply = f"Hi {name}! Thanks for reaching out - how can I help you today?"
                 structured["reply_body"] = reply
@@ -2313,8 +2312,8 @@ class CustomerSuccessAgent:
 
         except Exception as e:
             import traceback
-            logger.error(f"V3 Agent Error: {e}")
-            logger.error(f"Full traceback: {traceback.format_exc()}")
+            logger.error(f"V3 Agent failed; error_type={type(e).__name__}")
+            logger.error("V3 Agent traceback omitted to prevent customer/provider payload leakage.")
             return self._get_fallback_response(str(e), brand_name=_brand_name, agent_name=_agent_name, email_signature=_email_signature)
 
     def _construct_v3_prompt(self, customer_info: Dict[str, Any], rag_context: str, sizing_context: str, tool_context: str = "", action_context: str = "", brand_name: str = "our store", agent_name: str = "Luna", style_block: str = "") -> str:
@@ -2452,7 +2451,7 @@ class CustomerSuccessAgent:
         """
 
     def _get_fallback_response(self, error: str, brand_name: str = "", agent_name: str = "Luna", email_signature: str = None) -> Dict[str, Any]:
-        logger.error(f"Using fallback response due to error: {error}")
+        logger.error("Using fallback response; error detail omitted from logs.")
         sign_off = email_signature or (f"- {agent_name}\n{brand_name}" if brand_name else f"- {agent_name}")
         return {
             "intent": "general_inquiry",
