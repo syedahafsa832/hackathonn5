@@ -254,52 +254,77 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
         )
 
 
-async def check_inventory(requested_item: str, order_id: str) -> Optional[InventoryCheck]:
+async def check_inventory(
+    requested_item: str,
+    order_id: str,
+    brand_ids: Optional[List[str]] = None,
+) -> Optional[InventoryCheck]:
     """
-    Check live inventory levels for the requested item.
+    Check inventory using only products owned by the requesting tenant.
+
+    product_variants has no tenant/store column, so first resolve the
+    tenant's own products through products.store_id, then restrict the
+    variant query to those products' Shopify IDs. An unscoped size-only
+    query can otherwise select another merchant's stock record.
     """
+    if not brand_ids:
+        logger.warning("[Agentic] Inventory lookup skipped because tenant has no owned brands.")
+        return None
+
     try:
-        # Try to get inventory from Supabase
         from src.lib.supabase_client import supabase_select
 
-        # Extract size from requested_item
-        size = "M"  # Default
+        size = "M"
         if requested_item:
-            for s in ["XL", "L", "M", "S"]:
-                if s.lower() in requested_item.lower():
-                    size = s
+            for candidate in ["XL", "L", "M", "S"]:
+                if candidate.lower() in requested_item.lower():
+                    size = candidate
                     break
 
-        # Try to find variant by SKU or title containing the size
-        variants = supabase_select("product_variants", {"option1": f"eq.{size}"})
+        products = supabase_select("products", {
+            "store_id": f"in.({','.join(brand_ids)})",
+            "select": "shopify_id",
+        }) or []
+        shopify_product_ids = sorted({
+            str(int(row["shopify_id"]))
+            for row in products
+            if row.get("shopify_id") is not None and str(row["shopify_id"]).isdigit()
+        })
+        if not shopify_product_ids:
+            logger.info("[Agentic] No tenant-owned Shopify products available for inventory lookup.")
+            return InventoryCheck(
+                item_id="",
+                item_name="No product found for this store",
+                available_quantity=0,
+                in_stock=False,
+            )
 
-        if variants and len(variants) > 0:
+        variants = supabase_select("product_variants", {
+            "option1": f"eq.{size}",
+            "shopify_product_id": f"in.({','.join(shopify_product_ids)})",
+        }) or []
+
+        if variants:
             variant = variants[0]
-            available = variant.get("inventory_quantity", 0)
+            available = variant.get("inventory_quantity", 0) or 0
             return InventoryCheck(
                 item_id=str(variant.get("shopify_variant_id", "")),
                 item_name=variant.get("title", f"Product Size {size}"),
                 available_quantity=available,
-                in_stock=available > 0
+                in_stock=available > 0,
             )
 
-        # No variants found - return not in stock
-        logger.warning(f"No product variants found for size {size}")
+        logger.info("[Agentic] No tenant-owned product variant matched the requested size.")
         return InventoryCheck(
             item_id="",
             item_name="No variant found",
             available_quantity=0,
-            in_stock=False
+            in_stock=False,
         )
-
     except Exception as e:
+        # Unknown inventory state is not equivalent to out-of-stock.
         logger.error(f"Inventory check failed; error_type={type(e).__name__}")
-        return InventoryCheck(
-            item_id="",
-            item_name="Error checking inventory",
-            available_quantity=0,
-            in_stock=False
-        )
+        return None
 
 
 def calculate_agentic_strategy(ticket_body: str, shopify_order_data: dict, sentiment_score: float, inventory_data: dict = None) -> dict:
@@ -439,7 +464,8 @@ async def process_ticket(
         if extraction.get("intent") == "exchange" or "exchange" in extraction.get("requested_item", "").lower():
             inventory = await check_inventory(
                 extraction.get("requested_item", "T-Shirt"),
-                order_id
+                order_id,
+                brand_ids=brand_ids,
             )
 
         # Step 4: Generate recommendation
