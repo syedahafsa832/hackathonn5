@@ -11,6 +11,7 @@ PROTECTED_MODULES = (
     "src/services/email_guardian_service.py",
     "src/services/brand_gmail_service.py",
     "src/services/intent_detector.py",
+    "src/services/email_forwarding_service.py",
     "src/api/routes/email.py",
 )
 
@@ -18,6 +19,9 @@ UNSAFE_NAMES = {
     "customer_email", "sender", "subject", "content", "reply_body",
     "gmail_msg_id", "gmail_message_id", "message_ids",
     "thread_id", "email", "structured", "data", "envelope_to",
+    "e", "exc", "error", "fetch_err", "ts_err", "early_err",
+    "tenant_error", "status_err", "loop_err", "update_err",
+    "brand_err", "thread_err",
 }
 
 
@@ -52,6 +56,19 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                     f"{self.relative}:{node.lineno} logs variables {sorted(names.intersection(UNSAFE_NAMES))}"
                                 )
                             rendered = ast.unparse(part.value)
+                            # A typed exception name is safe; raw exception text
+                            # can echo customer content or provider request data.
+                            for exception_name in (
+                                "e", "exc", "error", "fetch_err", "ts_err",
+                                "early_err", "tenant_error", "status_err",
+                                "loop_err", "update_err", "brand_err", "thread_err",
+                            ):
+                                if f"type({exception_name}).__name__" in rendered:
+                                    names.discard(exception_name)
+                            if names.intersection(UNSAFE_NAMES):
+                                self.violations.append(
+                                    f"{self.relative}:{node.lineno} logs variables {sorted(names.intersection(UNSAFE_NAMES))}"
+                                )
                             if "gmail_email" in rendered or "gmail_message_id" in rendered:
                                 self.violations.append(f"{self.relative}:{node.lineno} logs Gmail identifiers")
         self.generic_visit(node)
@@ -66,6 +83,21 @@ def test_email_processing_logs_do_not_interpolate_customer_content_or_identifier
         violations.extend(visitor.violations)
     assert not violations, "\\n".join(violations)
 
+
+
+def test_email_pipeline_does_not_log_raw_exceptions():
+    violations = []
+    for relative in PROTECTED_MODULES:
+        source = (BACKEND / relative).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if not isinstance(node.func.value, ast.Name) or node.func.value.id != "logger":
+                continue
+            if node.func.attr == "exception":
+                violations.append(f"{relative}:{node.lineno} uses logger.exception in email processing")
+    assert not violations, "\\n".join(violations)
 
 
 def test_cloudflare_inbound_worker_logs_never_include_email_envelopes_or_error_text():
