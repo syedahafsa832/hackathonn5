@@ -20,6 +20,9 @@ PROTECTED_MODULES = (
     "src/services/ai_provider_manager.py",
     "src/services/tracking_service.py",
     "src/services/return_actions_integration.py",
+    "src/workers/provider_retry_worker.py",
+    "src/services/provider_retry_service.py",
+    "src/services/system_email_service.py",
     "src/lib/supabase_client.py",
     "src/api/middleware/logging.py",
 )
