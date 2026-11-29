@@ -47,7 +47,6 @@ export default {
         return;
       }
 
-      const detail = (await response.text()).slice(0, 300);
       // Permanent client errors mean the recipient is unknown, disabled, or
       // malformed. Reject those clearly. Transient server/rate-limit errors
       // are thrown so Cloudflare records a failed Worker invocation rather
@@ -55,17 +54,14 @@ export default {
       if (response.status >= 400 && response.status < 500 &&
           response.status !== 408 && response.status !== 429) {
         message.setReject(`tResolv could not accept this email (HTTP ${response.status})`);
-        console.error("tResolv rejected inbound email", response.status, detail);
+        console.error("tResolv rejected inbound email", { status: response.status });
         return;
       }
 
-      throw new Error(`tResolv inbound endpoint returned HTTP ${response.status}: ${detail}`);
+      throw new Error(`tResolv inbound endpoint returned HTTP ${response.status}`);
     } catch (error) {
-      console.error("Inbound email delivery to tResolv failed", {
-        from: message.from,
-        to: message.to,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const errorType = error instanceof Error ? error.name : "UnknownError";
+      console.error("Inbound email delivery to tResolv failed", { errorType });
       // Do not convert transient failures into a successful delivery.
       throw error;
     }
