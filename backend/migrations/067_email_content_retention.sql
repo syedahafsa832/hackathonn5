@@ -263,7 +263,11 @@ BEGIN
     GET DIAGNOSTICS v_filter_rows_deleted = ROW_COUNT;
 
     DELETE FROM public.email_quarantine AS q
-    WHERE q.expires_at < now()
+    -- Pending means a merchant still needs to review this case. Retention
+    -- expiry is not permission to discard an unresolved human-review item.
+    WHERE q.status <> 'pending'
+      AND (
+       q.expires_at < now()
        OR q.created_at < now() - make_interval(
             days => LEAST(
                 GREATEST(
@@ -280,7 +284,8 @@ BEGIN
                 ),
                 90
             )
-       );
+       )
+      );
     GET DIAGNOSTICS v_quarantine_rows_deleted = ROW_COUNT;
 
     RETURN jsonb_build_object(
