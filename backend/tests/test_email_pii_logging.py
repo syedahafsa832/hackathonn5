@@ -11,12 +11,13 @@ PROTECTED_MODULES = (
     "src/services/email_guardian_service.py",
     "src/services/brand_gmail_service.py",
     "src/services/intent_detector.py",
+    "src/api/routes/email.py",
 )
 
 UNSAFE_NAMES = {
     "customer_email", "sender", "subject", "content", "reply_body",
     "gmail_msg_id", "gmail_message_id", "message_ids",
-    "thread_id", "email", "structured", "data",
+    "thread_id", "email", "structured", "data", "envelope_to",
 }
 
 
@@ -64,3 +65,16 @@ def test_email_processing_logs_do_not_interpolate_customer_content_or_identifier
         visitor.visit(ast.parse(source))
         violations.extend(visitor.violations)
     assert not violations, "\\n".join(violations)
+
+
+
+def test_cloudflare_inbound_worker_logs_never_include_email_envelopes_or_error_text():
+    import re
+
+    worker = (BACKEND.parent / "cloudflare/email-inbound/src/index.ts").read_text(encoding="utf-8")
+    log_calls = re.findall(r"console\.error\([\s\S]*?\);", worker)
+    assert log_calls, "Expected operational error logging to remain present"
+    forbidden = ("message.from", "message.to", "error.message", "String(error)", "detail")
+    for call in log_calls:
+        assert not any(value in call for value in forbidden), call
+    assert "response.text()" not in worker
