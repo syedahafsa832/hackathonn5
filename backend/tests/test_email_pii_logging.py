@@ -25,6 +25,10 @@ PROTECTED_MODULES = (
     "src/services/system_email_service.py",
     "src/lib/supabase_client.py",
     "src/api/middleware/logging.py",
+    "src/services/shopify_service.py",
+    "src/services/tools.py",
+    "src/services/shopify_sync.py",
+    "src/agent/tools.py",
 )
 
 UNSAFE_NAMES = {
@@ -40,6 +44,10 @@ UNSAFE_NAMES = {
     "params", "match", "resp", "response", "host", "port", "client_host", "client_port", "ip_address",
     "log_context", "early_ticket_id", "detected_order_id", "tenant_id",
     "store_id", "customer", "to_email", "subject", "row", "update_err",
+    "order_identifier", "shopify_order_id", "shopify_product_id", "idempotency_key",
+    "tn", "order_number", "shop_domain", "shop", "url", "fallback_url", "endpoint",
+    "sku", "sample", "candidate", "all_orders", "all_candidates", "shopify_order",
+    "shopify_product", "fb_resp", "fb_err", "tracking_company", "p", "o", "email",
 }
 
 
