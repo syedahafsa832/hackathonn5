@@ -82,7 +82,7 @@ async def _log_ticket_event(ticket_id: Optional[str], brand_id: Optional[str], s
             "detail": detail,
         })
     except Exception as e:
-        logger.debug(f"[PROCESSOR] ticket_events insert failed (non-blocking): {e}")
+        logger.debug(f"[PROCESSOR] ticket_events insert failed (non-blocking); error_type={type(e).__name__}")
 
 
 class UnifiedMessageProcessor:
@@ -101,7 +101,7 @@ class UnifiedMessageProcessor:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[PROCESSOR] Unexpected error in keep-alive loop: {e}", exc_info=True)
+                logger.error(f"[PROCESSOR] Unexpected keep-alive error; error_type={type(e).__name__}")
                 await asyncio.sleep(5)
 
     async def stop(self):
@@ -270,7 +270,7 @@ class UnifiedMessageProcessor:
                     early_ticket_id = early_ticket.get("id") if early_ticket else None
                     logger.info(f"[PROCESSOR] ✓ Ticket created immediately: {early_ticket_id} (status=processing)")
                 except Exception as early_err:
-                    logger.warning(f"[PROCESSOR] Early ticket creation failed (non-blocking): {early_err}")
+                    logger.warning(f"[PROCESSOR] Early ticket creation failed (non-blocking); error_type={type(early_err).__name__}")
             logger.info(f"[TIMING] Ticket intake: {time.monotonic() - t_start:.2f}s")
             await _log_ticket_event(early_ticket_id, store_id, "message_received", "New customer message received")
             if detected_order_id:
@@ -333,7 +333,7 @@ class UnifiedMessageProcessor:
                         logger.warning(f"[PROCESSOR] No tenant resolved for brand {store_id} — run migration 019. Proceeding without tenant-scoped entitlement/quota/action-creation for this message rather than guessing a tenant.")
 
                 except Exception as tenant_error:
-                    logger.warning(f"[PROCESSOR] Tenant lookup failed: {tenant_error}")
+                    logger.warning(f"[PROCESSOR] Tenant lookup failed; error_type={type(tenant_error).__name__}")
 
             # ========== STAGE 2.55: AI ENTITLEMENT (trial/subscription gate) ==========
             # Runs as early as possible once the tenant is known — before the
@@ -731,7 +731,7 @@ class UnifiedMessageProcessor:
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         })
                     except Exception as status_err:
-                        logger.warning(f"[PROCESSOR] Could not route unsent draft to human review: {status_err}")
+                        logger.warning(f"[PROCESSOR] Could not route unsent draft to human review; error_type={type(status_err).__name__}")
                     await _log_ticket_event(ticket_id, store_id, "needs_review",
                         "Email reply was not sent; draft requires human review", status="failed")
             else:
@@ -784,7 +784,7 @@ class UnifiedMessageProcessor:
                         logger.info(f"[PROCESSOR] auto_reply_count={new_count}, loop_risk={new_count >= max_replies}")
                     await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, update)
                 except Exception as loop_err:
-                    logger.warning(f"[PROCESSOR] messages append failed (non-blocking): {loop_err}")
+                    logger.warning(f"[PROCESSOR] messages append failed (non-blocking); error_type={type(loop_err).__name__}")
 
             # ========== STAGE 11: RETURN RESULT ==========
             result = {
@@ -792,12 +792,12 @@ class UnifiedMessageProcessor:
                 "status": ticket_payload.get("status"),
                 "email_sent": email_actually_sent
             }
-            logger.info(f"[PROCESSOR] ========== COMPLETE: {result} ==========")
+            logger.info("[PROCESSOR] Message processing completed; result payload omitted from logs.")
             logger.info(f"[TIMING] Total pipeline: {time.monotonic() - t_start:.2f}s")
             return result
 
         except Exception as e:
-            logger.error(f"[PROCESSOR] ERROR: {str(e)}", exc_info=True)
+            logger.error(f"[PROCESSOR] Message processing failed; error_type={type(e).__name__}")
             logger.info(f"[TIMING] Total pipeline (errored): {time.monotonic() - t_start:.2f}s")
             # The ticket (if one was already created at STAGE 1.8) was left at
             # status="processing" with nothing else to update it — every other
@@ -818,7 +818,7 @@ class UnifiedMessageProcessor:
                     })
                     await _log_ticket_event(early_ticket_id, store_id, "escalated", "Escalated after an unexpected processing error", status="failed")
                 except Exception as update_err:
-                    logger.error(f"[PROCESSOR] Could not mark ticket {early_ticket_id} escalated after crash: {update_err}")
+                    logger.error(f"[PROCESSOR] Could not mark ticket {early_ticket_id} escalated after crash; error_type={type(update_err).__name__}")
             return {"ticket_id": early_ticket_id, "status": "error", "error": str(e)}
 
     async def retry_pending_response(self, retry_row: Dict[str, Any]) -> Dict[str, Any]:
@@ -1010,7 +1010,7 @@ class UnifiedMessageProcessor:
                     msg_update["loop_risk"] = new_count >= max_replies
                 await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, msg_update)
             except Exception as e:
-                logger.warning(f"[ProviderRetry] messages append failed (non-blocking): {e}")
+                logger.warning(f"[ProviderRetry] messages append failed (non-blocking); error_type={type(e).__name__}")
 
         provider_retry_service.mark_succeeded(retry_row["id"])
         return {"outcome": "sent" if email_actually_sent else "no_action", "status": routing["status"]}
@@ -1200,7 +1200,7 @@ class UnifiedMessageProcessor:
                     subject = t.get("subject") or "prior conversation"
                     sections.append(f"Previous conversation ({subject}):\n" + "\n".join(lines))
             except Exception as e:
-                logger.warning(f"[PROCESSOR] Prior-ticket history lookup failed (non-blocking): {e}")
+                logger.warning(f"[PROCESSOR] Prior-ticket history lookup failed (non-blocking); error_type={type(e).__name__}")
 
         if not sections:
             return None
@@ -1252,7 +1252,7 @@ class UnifiedMessageProcessor:
             # equivalent check already enforces (v2_chat_widget.py's
             # check_conversation_override call) - costs one turn of no
             # auto-reply during a transient DB error rather than gambling.
-            logger.warning(f"[PROCESSOR] Override check failed ({e}) — failing closed")
+            logger.warning(f"[PROCESSOR] Override check failed; error_type={type(e).__name__}; failing closed")
             return True
 
     def _parse_confidence(self, text: str) -> int:
@@ -1445,7 +1445,7 @@ class UnifiedMessageProcessor:
                 return False
 
         except ImportError as e:
-            logger.error(f"[EMAIL] FAILED - Gmail handler import error: {e}")
+            logger.error(f"[EMAIL] Gmail sender module unavailable; error_type={type(e).__name__}")
             return False
         except Exception as e:
             logger.error(f"[EMAIL] FAILED - error_type={type(e).__name__}")
