@@ -676,11 +676,11 @@ class UnifiedMessageProcessor:
                 update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
                 await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{early_ticket_id}"}, update_fields)
                 ticket_id = early_ticket_id
-                logger.info(f"[PROCESSOR] ✓ Ticket updated: {ticket_id} → {ticket_payload.get('status')}")
+                logger.info(f"[PROCESSOR] Ticket updated; status={ticket_payload.get('status')}")
             else:
                 ticket = await supabase_service.create_ticket(ticket_payload)
                 ticket_id = ticket.get('id') if ticket else None
-                logger.info(f"[PROCESSOR] ✓ Ticket created (fallback): {ticket_id}")
+                logger.info("[PROCESSOR] Ticket created through fallback path.")
 
             # ========== STAGE 9.5: ACTION DETECTION — RETIRED ==========
             # This used to run its own independent detect_and_create() call
@@ -715,7 +715,7 @@ class UnifiedMessageProcessor:
             # ========== STAGE 10: SEND EMAIL RESPONSE ==========
             email_actually_sent = False
             if should_auto_reply and reply_body and auto_reply_enabled:
-                logger.info(f"[PROCESSOR] Sending email reply for ticket {ticket_id}; recipient omitted from logs.")
+                logger.info("[PROCESSOR] Sending email reply; recipient and ticket identifiers omitted from logs.")
                 t_send_start = time.monotonic()
                 email_actually_sent = await self._send_email_with_logging(
                     customer_email, subject, ai_result, ticket_id, store_id=store_id
@@ -969,12 +969,12 @@ class UnifiedMessageProcessor:
             return {"outcome": "cancelled", "reason": "already_responded_during_retry"}
 
         if fresh.get("loop_risk") and should_auto_reply:
-            logger.info(f"[ProviderRetry] loop_risk=true on ticket {ticket_id} - suppressing AI auto-reply send")
+            logger.info("[ProviderRetry] loop_risk=true; suppressing AI auto-reply send.")
             should_auto_reply = False
 
         repeat_detected = should_auto_reply and _is_repeat_ai_reply(reply_body, fresh.get("messages"))
         if repeat_detected:
-            logger.info(f"[ProviderRetry] Repeated AI reply detected on ticket {ticket_id} - suppressing send, marking loop_risk")
+            logger.info("[ProviderRetry] Repeated AI reply detected; suppressing send and marking loop_risk.")
             should_auto_reply = False
 
         email_actually_sent = False
@@ -1334,7 +1334,7 @@ class UnifiedMessageProcessor:
         """Send email reply; True only when Gmail confirms the send."""
         try:
             logger.info(f"[EMAIL] ========== SENDING EMAIL ==========")
-            logger.info(f"[EMAIL] Sending reply for ticket {ticket_id}, store_id={store_id}; recipient omitted from logs.")
+            logger.info("[EMAIL] Sending reply; recipient, ticket, and store identifiers omitted from logs.")
 
             reply_body = ai_result.get("reply_body", "")
             reply_subject = ai_result.get("reply_subject", f"Re: {subject}")
@@ -1422,7 +1422,7 @@ class UnifiedMessageProcessor:
                 return False
 
             if result.get('status') == 'sent':
-                logger.info(f"[EMAIL] ✓ SUCCESS - Email sent for ticket {ticket_id}; recipient and Gmail message ID omitted from logs.")
+                logger.info("[EMAIL] Email send confirmed; recipient and message identifiers omitted from logs.")
                 try:
                     await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, {
                         "email_sent": True,
