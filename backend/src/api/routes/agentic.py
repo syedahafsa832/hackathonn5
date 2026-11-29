@@ -153,7 +153,7 @@ Respond in JSON format only:
             extracted = json.loads(content)
             return extracted
         else:
-            logger.error(f"Mistral API error: {response.status_code} - {response.text}")
+            logger.error(f"Mistral API request failed; status_code={response.status_code}; response body omitted.")
             # Return fallback extraction
             return {
                 "intent": "refund",
@@ -164,7 +164,7 @@ Respond in JSON format only:
             }
 
     except Exception as e:
-        logger.error(f"LLM extraction error: {e}")
+        logger.error(f"LLM extraction failed; error_type={type(e).__name__}")
         return {
             "intent": "refund",
             "requested_item": None,
@@ -229,7 +229,7 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
             )
         else:
             # Order not found in database - return error state
-            logger.warning(f"Order {order_id} not found in orders table")
+            logger.warning("Requested order was not found in the orders table; identifier omitted.")
             return ShopifyAudit(
                 order_id=order_id,
                 order_date="",
@@ -241,7 +241,7 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
             )
 
     except Exception as e:
-        logger.error(f"Shopify audit error: {e}")
+        logger.error(f"Shopify audit failed; error_type={type(e).__name__}")
         # Return error state instead of mock data
         return ShopifyAudit(
             order_id=order_id,
@@ -293,7 +293,7 @@ async def check_inventory(requested_item: str, order_id: str) -> Optional[Invent
         )
 
     except Exception as e:
-        logger.error(f"Inventory check error: {e}")
+        logger.error(f"Inventory check failed; error_type={type(e).__name__}")
         return InventoryCheck(
             item_id="",
             item_name="Error checking inventory",
@@ -415,7 +415,7 @@ async def process_ticket(
     Uses Mistral LLM to extract intent, then fetches Shopify context and checks inventory.
     """
     try:
-        logger.info(f"Processing ticket: {request.ticket_id}")
+        logger.info("[Agentic] Processing ticket; ticket/customer identifiers omitted from logs.")
 
         from src.api.routes.tickets import _get_tenant_brand_ids
         brand_ids = await _get_tenant_brand_ids(tenant)
@@ -453,9 +453,11 @@ async def process_ticket(
             raw_extraction=extraction
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Process ticket error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Process ticket failed; error_type={type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Ticket processing failed") from e
 
 
 @router.get("/ticket/{ticket_id}")
@@ -483,7 +485,8 @@ async def get_ticket_analysis(ticket_id: str, tenant: TenantContext = Depends(ge
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Ticket analysis retrieval failed; error_type={type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Ticket analysis could not be retrieved") from e
 
 
 @router.get("/queue")
@@ -553,12 +556,12 @@ async def get_decision_queue(
         }
 
     except Exception as e:
-        logger.error(f"Error fetching queue: {e}")
+        logger.error(f"Error fetching ticket queue; error_type={type(e).__name__}")
         # Return demo tickets on error
         return {
             "tickets": [],
             "count": 0,
-            "error": str(e)
+            "error": "Ticket queue could not be loaded" 
         }
 
 
@@ -568,7 +571,7 @@ async def execute_action(request: ExecuteActionRequest):
     Execute the approved action (Exchange, Store Credit, or Escalate).
     """
     try:
-        logger.info(f"Executing action: {request.action_type} for {request.action_id}")
+        logger.info(f"Executing legacy agentic action; type={request.action_type}; action identifier omitted.")
 
         if request.action_type == "exchange":
             # Create exchange order in Shopify
@@ -600,7 +603,8 @@ async def execute_action(request: ExecuteActionRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Legacy agentic action failed; error_type={type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Action could not be processed") from e
 
 
 @router.get("/health")
