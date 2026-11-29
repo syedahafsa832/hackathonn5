@@ -107,7 +107,7 @@ def _save_alert_state(signature: str, state: Dict[str, Any]) -> None:
     try:
         supabase_set_setting(f"{_SETTING_PREFIX}{signature}", state)
     except Exception as e:
-        logger.warning(f"[AdminAlert] Could not persist alert state for {signature}: {e}")
+        logger.warning(f"[AdminAlert] Could not persist alert state; error_type={type(e).__name__}")
 
 
 def _should_send(signature: str) -> Optional[int]:
@@ -215,7 +215,7 @@ def notify_critical_error(
             "\n".join(lines),
         )
     except Exception:
-        logger.error("[AdminAlert] Failed to send critical-error admin notification", exc_info=True)
+        logger.error("[AdminAlert] Critical-error notification failed; details omitted.")
 
 
 def notify_provider_exhausted(
@@ -286,7 +286,7 @@ def notify_provider_exhausted(
             "\n".join(lines),
         )
     except Exception:
-        logger.error("[AdminAlert] Failed to send provider-exhausted admin notification", exc_info=True)
+        logger.error("[AdminAlert] Provider-exhausted notification failed; details omitted.")
 
 
 def notify_provider_recovered(*, service: str = "chat_completion") -> None:
@@ -325,7 +325,7 @@ def notify_provider_recovered(*, service: str = "chat_completion") -> None:
             ),
         )
     except Exception:
-        logger.error("[AdminAlert] Failed to send provider-recovered admin notification", exc_info=True)
+        logger.error("[AdminAlert] Provider-recovered notification failed; details omitted.")
 
 
 def notify_upgrade_request(
@@ -368,4 +368,4 @@ def notify_upgrade_request(
             "\n".join(lines),
         )
     except Exception:
-        logger.error("[AdminAlert] Failed to send upgrade-request admin notification", exc_info=True)
+        logger.error("[AdminAlert] Upgrade-request notification failed; details omitted.")
