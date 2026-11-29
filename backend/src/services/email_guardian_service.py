@@ -137,7 +137,7 @@ class EmailGuardianService:
                     if key in r and r[key] is not None:
                         defaults[key] = r[key]
         except Exception as e:
-            logger.warning(f"[Guardian] Failed to load settings for {brand_id}: {e} — using defaults")
+            logger.warning(f"[Guardian] Failed to load settings for brand {brand_id}; error_type={type(e).__name__}; using defaults")
         return defaults
 
     # ── T005: AI classifier ──────────────────────────────────────────────────
@@ -209,12 +209,12 @@ class EmailGuardianService:
             return (classification, confidence, relevant)
 
         except AllProvidersFailedError as e:
-            logger.warning(f"[Guardian] All AI providers failed: {e}")
+            logger.warning(f"[Guardian] All AI providers failed; error_type={type(e).__name__}")
             # Every configured key/model failed — genuinely uncertain, so
             # quarantine rather than auto-allow. See has_providers branch above.
             return ("unknown", 0.0, False)
         except Exception as e:
-            logger.warning(f"[Guardian] Classifier response parse error: {e}")
+            logger.warning(f"[Guardian] Classifier response parse failed; error_type={type(e).__name__}")
             return ("unknown", 0.0, False)
 
     # ── T006: Quarantine record creation ─────────────────────────────────────
@@ -254,7 +254,7 @@ class EmailGuardianService:
                 if existing:
                     return existing[0].get("id")
             except Exception as e:
-                logger.warning(f"[Guardian] Quarantine dedup check failed, proceeding to insert: {e}")
+                logger.warning(f"[Guardian] Quarantine dedup check failed; error_type={type(e).__name__}; proceeding to insert")
 
         try:
             row = supabase_insert("email_quarantine", {
@@ -272,7 +272,7 @@ class EmailGuardianService:
             logger.info(f"[Guardian] Quarantine record created: {qid} (status={status})")
             return qid
         except Exception as e:
-            logger.warning(f"[Guardian] Failed to create quarantine record: {e}")
+            logger.warning(f"[Guardian] Failed to create quarantine record; error_type={type(e).__name__}")
             return None
 
     def _find_existing_decision(self, brand_id: str, gmail_message_id: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -298,7 +298,7 @@ class EmailGuardianService:
             })
             return existing[0] if existing else None
         except Exception as e:
-            logger.warning(f"[Guardian] Existing-decision lookup failed, proceeding to classify: {e}")
+            logger.warning(f"[Guardian] Existing-decision lookup failed; error_type={type(e).__name__}; proceeding to classify")
             return None
 
     def _result_from_existing_record(self, record: Dict[str, Any]) -> "GuardianResult":
@@ -436,7 +436,7 @@ class EmailGuardianService:
             )
 
         except Exception as e:
-            logger.warning(f"[Guardian] evaluate() failed for brand {brand_id}: {e} — failing open")
+            logger.warning(f"[Guardian] evaluate() failed for brand {brand_id}; error_type={type(e).__name__} — failing open")
             return GUARDIAN_ALLOW
 
     # ── T008: Audit log writer ────────────────────────────────────────────────
@@ -484,7 +484,7 @@ class EmailGuardianService:
                 "ai_confidence":     result.confidence,
             })
         except Exception as e:
-            logger.warning(f"[Guardian] log_guardian_decision failed: {e}")
+            logger.warning(f"[Guardian] log_guardian_decision failed; error_type={type(e).__name__}")
 
 
 # Module-level singleton
