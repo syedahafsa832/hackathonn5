@@ -145,7 +145,7 @@ class EmailFilterService:
                 if r.get("loop_protection_enabled") is not None:
                     defaults["loop_protection_enabled"] = r["loop_protection_enabled"]
         except Exception as e:
-            logger.warning(f"[Filter] Could not load settings for brand {brand_id}: {e}")
+            logger.warning(f"[Filter] Could not load settings for brand {brand_id}; error_type={type(e).__name__}")
         return defaults
 
     # ── Filter layers (private) ───────────────────────────────────────────────
@@ -415,7 +415,7 @@ class EmailFilterService:
                 "sender_type":   result.sender_type,
             })
         except Exception as e:
-            logger.warning(f"[Filter] log_decision insert failed (non-blocking): {e}")
+            logger.warning(f"[Filter] log_decision insert failed (non-blocking); error_type={type(e).__name__}")
 
 
 email_filter_service = EmailFilterService()
