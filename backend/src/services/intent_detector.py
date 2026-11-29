@@ -385,7 +385,7 @@ class IntentDetector:
             if getattr(e, 'status_code', None) == 429 or "429" in str(e):
                 logger.warning("[Intent] Rate limited — keyword fallback")
             else:
-                logger.warning(f"[Intent] LLM failed ({e}) — keyword fallback")
+                logger.warning(f"[Intent] LLM failed; error_type={type(e).__name__} — keyword fallback")
             return _keyword_fallback(message)
 
     async def parse_address(self, raw_address: str) -> Optional[Dict[str, str]]:
