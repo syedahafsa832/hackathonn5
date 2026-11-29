@@ -577,7 +577,7 @@ class ShopifyClient:
             raise
         except Exception as e:
             logger.error(f"[Shopify] Product title search failed; error_type={type(e).__name__}")
-            raise ShopifyError(str(e), ShopifyErrorCode.UNKNOWN_ERROR)
+            raise ShopifyError("Shopify product search failed. Please try again.", ShopifyErrorCode.UNKNOWN_ERROR)
 
     async def process_refund(
         self,
@@ -1139,7 +1139,7 @@ class ShopifyService:
             logger.error(f"[Shopify] Store connection failed; error_type={type(e).__name__}")
             return {
                 "success": False,
-                "error": str(e)
+                "error": "Shopify connection could not be completed. Please retry or contact support."
             }
 
     async def disconnect_store(self, tenant_id: str) -> Dict[str, Any]:
@@ -1172,7 +1172,7 @@ class ShopifyService:
 
         except Exception as e:
             logger.error(f"[Shopify] Store disconnection failed; error_type={type(e).__name__}")
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": "Shopify disconnection failed. Please retry or contact support."}
 
     async def test_connection(self, tenant_id: str) -> Dict[str, Any]:
         """Test the Shopify connection for a tenant."""
@@ -1199,7 +1199,7 @@ class ShopifyService:
         except ShopifyError as e:
             return {"success": False, "error": e.message, "error_code": e.error_code}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": "Shopify connection check failed. Please retry or contact support."}
 
     async def get_client_for_tenant(self, tenant_id: str) -> ShopifyClient:
         """Get a configured Shopify client for a tenant.
