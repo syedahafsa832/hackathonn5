@@ -21,7 +21,7 @@ UNSAFE_NAMES = {
     "thread_id", "email", "structured", "data", "envelope_to",
     "e", "exc", "error", "fetch_err", "ts_err", "early_err",
     "tenant_error", "status_err", "loop_err", "update_err",
-    "brand_err", "thread_err",
+    "brand_err", "thread_err", "email_field", "gmail_email", "send_email",
 }
 
 
