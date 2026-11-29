@@ -36,14 +36,14 @@ class ShopifySyncService:
             logger.error("Shopify credentials missing. Sync aborted.")
             return
 
-        logger.info(f"Starting Shopify product sync for {self.shop_name}...")
+        logger.info("[ShopifySync] Starting product sync.")
         url = f"{self.base_url}/products.json"
         params = {"limit": 50}
         
         while url:
             resp = requests.get(url, headers=self.headers, params=params)
             if resp.status_code != 200:
-                logger.error(f"Failed to fetch products: {resp.text}")
+                logger.error(f"Failed to fetch Shopify products; status_code={resp.status_code}; response body omitted.")
                 break
             
             data = resp.json()
@@ -73,14 +73,14 @@ class ShopifySyncService:
             logger.error("Shopify credentials missing. Order sync aborted.")
             return
 
-        logger.info(f"Starting Shopify order sync for {self.shop_name}...")
+        logger.info("[ShopifySync] Starting order sync.")
         url = f"{self.base_url}/orders.json"
         params = {"limit": 50, "status": "any"}
         
         while url:
             resp = requests.get(url, headers=self.headers, params=params)
             if resp.status_code != 200:
-                logger.error(f"Failed to fetch orders: {resp.text}")
+                logger.error(f"Failed to fetch Shopify orders; status_code={resp.status_code}; response body omitted.")
                 break
             
             data = resp.json()
@@ -183,7 +183,7 @@ class ShopifySyncService:
                     supabase_insert("order_items", item_payload)
 
         except Exception as e:
-            logger.error(f"Error syncing order {shopify_order.get('id')}: {e}")
+            logger.error(f"Error syncing Shopify order; error_type={type(e).__name__}; order identifier omitted.")
 
     async def sync_single_product(self, shopify_product: Dict[str, Any], store_id: str):
         """Normalize, embed, and upsert a single product and its variants."""
@@ -250,7 +250,7 @@ class ShopifySyncService:
                     supabase_insert("variants", v_payload)
 
         except Exception as e:
-            logger.error(f"Error syncing product {shopify_product.get('id')}: {e}")
+            logger.error(f"Error syncing Shopify product; error_type={type(e).__name__}; product identifier omitted.")
 
     async def _get_embedding(self, text: str) -> Optional[List[float]]:
         """Call LLM API to get vector embedding."""
@@ -265,7 +265,7 @@ class ShopifySyncService:
             )
             return response.data[0].embedding
         except Exception as e:
-            logger.error(f"Embedding error for text snippet: {e}")
+            logger.error(f"Embedding request failed; error_type={type(e).__name__}; product content omitted.")
             return None
 
 shopify_sync_service = ShopifySyncService()
