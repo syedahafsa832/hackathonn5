@@ -392,7 +392,7 @@ class BrandKnowledgeService:
             source = res.get("source_name", "Knowledge Base")
             content = res.get("content", "")
             similarity = res.get("similarity", 0)
-            logger.debug(f"[KB] Match: {source} (similarity: {similarity:.2f})")
+            logger.debug(f"[KB] Match found (similarity: {similarity:.2f}); source name omitted from logs.")
             context_parts.append(f"[{source}]:\n{content}")
         return "\n\n---\n\n".join(context_parts)
 
