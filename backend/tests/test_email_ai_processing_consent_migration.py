@@ -13,6 +13,9 @@ def test_consent_migration_adds_version_and_timestamp_without_backfilling_consen
     assert "UPDATE public.brands" in sql
     assert "email_ai_processing_consent_version IS DISTINCT FROM '2026-11-28-v1'" in sql
     assert "SET inbound_email_enabled = false" in sql
+    assert "gmail_token = NULL" in sql
+    assert "gmail_connected = false" in sql
+    assert "gmail_email = NULL" in sql
     assert "SET email_ai_processing_consent_at" not in sql
 
 
