@@ -48,6 +48,7 @@ jobs:
           tests/test_email_poller_no_gmail_reads.py
           tests/test_email_guardian_failover.py
           tests/test_email_ai_processing_consent_migration.py
+          tests/test_admin_agentic_events_brand_isolation.py
 
   dashboard-build:
     runs-on: ubuntu-latest
