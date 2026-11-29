@@ -60,7 +60,9 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                 and isinstance(part.value.func, ast.Name)
                                 and part.value.func.id == "bool"
                             ):
-                                names.discard("reply_body")
+                                # A boolean presence/status indicator is safe;
+                                # the underlying customer field is not printed.
+                                names.clear()
                             # Only a scalar length may be logged, never the
                             # email/order/action content whose length is measured.
                             if (
