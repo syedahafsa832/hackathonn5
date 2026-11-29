@@ -77,13 +77,13 @@ def enqueue_retry(ticket_id: str, brand_id: Optional[str], attempts: List[Dict[s
             "next_retry_at": next_retry_at,
             "last_error": (last_error or "")[:500],
         })
-        logger.info(f"[ProviderRetry] Queued ticket={ticket_id} tier={tier} next_retry_at={next_retry_at}")
+        logger.info(f"[ProviderRetry] Retry queued; tier={tier} next_retry_at={next_retry_at}; ticket identifier omitted.")
         return row
     except Exception as e:
         if "409" in str(e):
-            logger.info(f"[ProviderRetry] Retry already active for ticket={ticket_id} — not duplicating")
+            logger.info("[ProviderRetry] Retry already active — not duplicating.")
         else:
-            logger.warning(f"[ProviderRetry] Failed to queue retry for ticket={ticket_id}: {e}")
+            logger.warning(f"[ProviderRetry] Failed to queue retry; error_type={type(e).__name__}")
         return None
 
 
@@ -184,7 +184,7 @@ def find_and_recover_stale_tickets(limit: int = 20) -> int:
         )
         recovered += 1
         logger.warning(
-            f"[ProviderRetry] Recovered stale processing ticket={ticket_id} "
+            "[ProviderRetry] Recovered stale processing ticket; "
             f"(retry {'queued' if queued else 'already existed'})"
         )
     return recovered
@@ -243,7 +243,7 @@ def _log_retry_event(ticket_id: Optional[str], brand_id: Optional[str], stage: s
             "ticket_id": ticket_id, "brand_id": brand_id, "stage": stage, "label": label, "status": status,
         })
     except Exception as e:
-        logger.debug(f"[ProviderRetry] ticket_events insert failed (non-blocking): {e}")
+        logger.debug(f"[ProviderRetry] ticket_events insert failed (non-blocking); error_type={type(e).__name__}")
 
 
 def reschedule_or_exhaust(row: Dict[str, Any], error: str) -> str:
@@ -273,8 +273,8 @@ def reschedule_or_exhaust(row: Dict[str, Any], error: str) -> str:
                 _log_retry_event(ticket_id, row.get("brand_id"), "escalated",
                                   "AI processing failed after automatic retries. Human review required.", status="failed")
             except Exception as update_err:
-                logger.error(f"[ProviderRetry] Could not escalate ticket={ticket_id} after exhausting retries: {update_err}")
-        logger.warning(f"[ProviderRetry] Exhausted retries for ticket={row.get('ticket_id')} after {retry_count} attempts")
+                logger.error(f"[ProviderRetry] Could not escalate after exhausting retries; error_type={type(update_err).__name__}")
+        logger.warning(f"[ProviderRetry] Retry attempts exhausted after {retry_count} attempts; ticket identifier omitted.")
         return "exhausted"
 
     schedule = _schedule_for(row.get("outage_tier") or "retryable")
@@ -284,7 +284,7 @@ def reschedule_or_exhaust(row: Dict[str, Any], error: str) -> str:
         "status": "pending", "retry_count": retry_count, "next_retry_at": next_retry_at,
         "last_error": (error or "")[:500], "updated_at": now.isoformat(),
     })
-    logger.info(f"[ProviderRetry] Rescheduled ticket={row.get('ticket_id')} attempt={retry_count} next_retry_at={next_retry_at}")
+    logger.info(f"[ProviderRetry] Retry rescheduled; attempt={retry_count} next_retry_at={next_retry_at}; ticket identifier omitted.")
     return "rescheduled"
 
 
