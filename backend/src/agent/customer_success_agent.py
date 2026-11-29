@@ -2465,7 +2465,9 @@ class CustomerSuccessAgent:
             "risk_level": "medium",
             "confidence_score": 40,
             "escalate": True,
-            "escalation_reason": f"System error: {error}",
+            # Do not persist provider/exception text in ticket fields. It
+            # may contain echoed prompt content or customer-derived details.
+            "escalation_reason": "An internal processing error occurred. Human review is required.",
             "reply_body": f"Hey there!\n\nThanks for reaching out. I'm having a bit of trouble processing your message right now, but I've flagged this for my team to take a look.\n\nWe'll follow up once it's reviewed.\n\n{sign_off}",
             "status": "escalated"
         }
