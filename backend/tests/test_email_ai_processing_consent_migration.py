@@ -24,6 +24,7 @@ def test_consent_is_checked_by_inbound_processor_before_ticket_and_ai_path():
     consent_guard = source.index("email_ai_processing_consent_required")
     ticket_lookup = source.index('"tickets"', source.index("async def process_forwarded_email"))
     assert consent_guard < ticket_lookup
+    assert "not brand.get(\"email_ai_processing_consent_at\")" in source
 
 
 def test_activation_requires_current_consent_and_consent_endpoint_records_it():
