@@ -191,7 +191,10 @@ def test_email_forwarding_consent_records_version_and_timestamp():
     client = TestClient(_brand_app())
     with patch("src.api.routes.brand_gmail.supabase_select", return_value=[brand]), \
          patch("src.api.routes.brand_gmail.supabase_update", return_value={}) as update:
-        response = client.post(f"/brands/{BRAND_ID}/email-forwarding/consent")
+        response = client.post(
+            f"/brands/{BRAND_ID}/email-forwarding/consent",
+            json={"accepted": True, "policy_version": "2026-11-28-v1"},
+        )
 
     assert response.status_code == 200
     body = response.json()
