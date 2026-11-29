@@ -118,7 +118,8 @@ class V3Tools:
                 url = f"https://{shop}/admin/api/{self.api_version}/orders.json?name={name_param}&status=any&limit=1"
                 logger.info("[Tools] Querying Shopify order endpoint; URL and order identifiers omitted.")
                 resp = requests.get(url, headers=headers)
-                logger.info(f"[Tools] Shopify response: {resp.status_code}")
+                response_status = resp.status_code
+                logger.info(f"[Tools] Shopify response; status_code={response_status}")
                 if resp.status_code == 200:
                     shopify_orders = resp.json().get("orders", [])
                     if shopify_orders:
@@ -139,7 +140,8 @@ class V3Tools:
                                 logger.info("[Tools] Order matched via order_number scan; identifier omitted.")
                                 break
                     else:
-                        logger.warning(f"[Tools] Fallback order scan failed; status_code={fb_resp.status_code}; response body omitted.")
+                        fallback_status = fb_resp.status_code
+                        logger.warning(f"[Tools] Fallback order scan failed; status_code={fallback_status}; response body omitted.")
                 except Exception as fb_err:
                     logger.warning(f"[Tools] Fallback order scan failed; error_type={type(fb_err).__name__}")
 
@@ -157,8 +159,8 @@ class V3Tools:
                 provided_email = customer_email.strip().lower()
                 if not provided_email or not order_email or provided_email != order_email:
                     logger.warning(
-                        f"[Tools] Order #{order_id} ownership check failed — "
-                        f"requested by a different/unverified email, not returning order data"
+                        "[Tools] Order ownership check failed — requester identity did not match; "
+                        "order and email identifiers omitted."
                     )
                     # ownership_mismatch distinguishes "this order genuinely
                     # doesn't exist" from "it exists but this requester's
