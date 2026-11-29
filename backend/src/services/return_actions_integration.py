@@ -89,8 +89,11 @@ class ReturnActionsIntegration:
                 return
             try:
                 await on_progress(stage, label)
-            except Exception:
-                logger.debug("[ReturnActions] on_progress callback failed (non-blocking)", exc_info=True)
+            except Exception as progress_err:
+                logger.debug(
+                    "[ReturnActions] on_progress callback failed (non-blocking); error_type=%s",
+                    type(progress_err).__name__,
+                )
 
         # Detect intent if not already provided
         if intent_result is None:
@@ -101,7 +104,7 @@ class ReturnActionsIntegration:
             return result
 
         order_id, email = await self._extract_order_info(query, customer_info, existing_tool_results, intent_result, ticket_id=ticket_id)
-        logger.info(f"[ReturnActions] intent={intent_type}, order_id={order_id}, email={email}")
+        logger.info(f"[ReturnActions] Support action intent received; intent={intent_type}; customer/order identifiers omitted.")
 
         # ── RESTORE ORDER (un-cancel) ───────────────────────────────────────
         if intent_type == "restore_order":
@@ -204,7 +207,7 @@ class ReturnActionsIntegration:
                     await asyncio.sleep(0.5)
                     structured_address = await _idet.parse_address(new_address_text)
                 except Exception as _ae:
-                    logger.warning(f"[ReturnActions] Address parse failed: {_ae}")
+                    logger.warning(f"[ReturnActions] Address parsing failed; error_type={type(_ae).__name__}")
 
             # Validate: if address is incomplete, ask the customer for missing fields.
             # Never queue an action or confirm an update for an incomplete address.
@@ -307,14 +310,11 @@ class ReturnActionsIntegration:
                             identity_verification_reason = None
                         else:
                             identity_verification_reason = "Sender email does not match the order's customer email on file"
-                            logger.warning(
-                                f"[ReturnActions] Address-change identity mismatch for order {order_id}: "
-                                f"order email={order_owner_email!r}, sender email={sender_email!r}"
-                            )
+                            logger.warning("[ReturnActions] Address-change identity check did not match; email and order details omitted.")
                     else:
                         identity_verification_reason = "Could not verify - order not found in Shopify"
                 except Exception as e:
-                    logger.warning(f"[ReturnActions] Address-change order lookup failed for order {order_id} (continuing without it): {e}")
+                    logger.warning(f"[ReturnActions] Address-change order lookup failed (continuing without it); error_type={type(e).__name__}")
 
             ai_reasoning = (
                 f"Customer requests address change for order #{order_id}. "
@@ -393,7 +393,7 @@ class ReturnActionsIntegration:
                             "tracking_url": latest_fulfillment.get("tracking_url"),
                         }
                 except Exception as e:
-                    logger.warning(f"[ReturnActions] Reship order enrichment failed for order {order_id} (continuing without it): {e}")
+                    logger.warning(f"[ReturnActions] Reship order enrichment failed (continuing without it); error_type={type(e).__name__}")
 
             ai_reasoning = f"Customer reports delivery issue for order #{order_id} — package not received."
             staged = await self._create_action(
@@ -590,7 +590,7 @@ class ReturnActionsIntegration:
             result["action_context"] = resolution.customer_facing_note
             if resolution.resolution_type == "return_identity_unverified":
                 return result
-            logger.info(f"[ReturnActions] Return escalated to human, no action staged: {resolution.reasoning}")
+            logger.info("[ReturnActions] Return escalated to human; reasoning omitted from logs.")
             await _emit("staging_action", "Reviewing your return request…")
             return result
 
@@ -652,10 +652,9 @@ class ReturnActionsIntegration:
                     cancel_policy_text, order_data.get("created_at"), keywords=["cancel"],
                 )
                 logger.info(
-                    f"[PolicyEvidence] cancellation window check ticket={ticket_id} order=#{order_id}: "
-                    f"status={window_result['status']} reason={window_result['reason']} "
+                    f"[PolicyEvidence] cancellation window check status={window_result['status']} "
                     f"window_hours={window_result['evidence'].get('policy_window_hours')} "
-                    f"elapsed_hours={window_result['evidence'].get('elapsed_hours')}"
+                    f"elapsed_hours={window_result['evidence'].get('elapsed_hours')}; identifiers omitted."
                 )
 
             if window_result and window_result["status"] == "INELIGIBLE":
@@ -1097,7 +1096,7 @@ class ReturnActionsIntegration:
             })
             return existing[0] if existing else None
         except Exception as e:
-            logger.warning(f"[ReturnActions] Dedup check failed for order {order_id} ({e}) — continuing without it")
+            logger.warning(f"[ReturnActions] Dedup check failed (continuing without it); error_type={type(e).__name__}")
             return None
 
     async def find_pending_actions_for_ticket(self, ticket_id: Optional[str]) -> List[Dict[str, Any]]:
@@ -1119,7 +1118,7 @@ class ReturnActionsIntegration:
                 "order": "created_at.desc",
             }) or []
         except Exception as e:
-            logger.warning(f"[ReturnActions] Pending-action lookup failed for ticket {ticket_id} ({e}) — continuing without it")
+            logger.warning(f"[ReturnActions] Pending-action lookup failed (continuing without it); error_type={type(e).__name__}")
             return []
 
     def _duplicate_status_context(self, existing: Dict[str, Any], intent_type: str) -> str:
@@ -1321,7 +1320,7 @@ class ReturnActionsIntegration:
                 resolution = ExchangeSpecialist.resolve_eligibility_unclear(order_id, eligibility)
                 assert resolution.requested_action_type is None, "EXCHANGE must never request an executable action"
                 result["action_context"] = resolution.customer_facing_note
-                logger.info(f"[ReturnActions] Exchange escalated to human, no action staged: {resolution.reasoning}")
+                logger.info("[ReturnActions] Exchange escalated to human; reasoning omitted from logs.")
             else:
                 result["action_context"] = (
                     f"**EXCHANGE NOT ELIGIBLE**: {eligibility.get('reason')}. "
@@ -1400,7 +1399,7 @@ class ReturnActionsIntegration:
         )
         assert resolution.requested_action_type is None, "EXCHANGE must never request an executable action"
         result["action_context"] = resolution.customer_facing_note
-        logger.info(f"[ReturnActions] Exchange escalated to human, no action staged: {resolution.reasoning}")
+        logger.info("[ReturnActions] Exchange escalated to human; reasoning omitted from logs.")
         return result
 
     def _match_order_item(self, query: str, items: List[Dict]) -> Optional[Dict]:
@@ -1467,7 +1466,7 @@ class ReturnActionsIntegration:
                 if li.get("title") == matched_item.get("title") and li.get("variant_title") == matched_item.get("variant_title"):
                     return li
         except Exception as e:
-            logger.warning(f"[ReturnActions] Could not re-fetch raw line item for exchange: {e}")
+            logger.warning(f"[ReturnActions] Could not re-fetch raw line item for exchange; error_type={type(e).__name__}")
         return None
 
     def _exchange_target_failure_context(self, target: Dict[str, Any], original_item: Dict[str, Any]) -> str:
@@ -1563,14 +1562,14 @@ class ReturnActionsIntegration:
         try:
             brands = await asyncio.to_thread(supabase_select, "brands", {"id": f"eq.{brand_id}"})
         except Exception as e:
-            logger.warning(f"[Autopilot] Could not verify Autopilot flag for brand {brand_id} ({e}) — leaving action pending for human review")
+            logger.warning(f"[Autopilot] Could not verify cancellation flag; error_type={type(e).__name__} — leaving action pending for human review")
             return None
         if not brands or not brands[0].get("cancellation_autopilot_enabled"):
             return None
 
         from src.services.actions_service import actions_service
 
-        logger.info(f"[Autopilot] Attempting automatic cancellation for action {action_id} (order #{order_id})")
+        logger.info("[Autopilot] Attempting automatic cancellation; action/order identifiers omitted.")
         outcome = await actions_service.approve_action(
             tenant_id=tenant_id,
             action_id=action_id,
@@ -1591,7 +1590,7 @@ class ReturnActionsIntegration:
         # reflects the real failure (actions_service marks it "failed" with
         # the real error on a ShopifyError). Never claim success; this is a
         # genuine escalation, never "best effort."
-        logger.warning(f"[Autopilot] Automatic cancellation failed for action {action_id}: {outcome.get('error')}")
+        logger.warning("[Autopilot] Automatic cancellation did not complete; failure detail omitted from logs.")
         return (
             "**CANCEL AUTOPILOT FAILED — ESCALATED TO HUMAN REVIEW**: Automatic cancellation could not be "
             f"completed ({outcome.get('error') or 'Shopify did not confirm the cancellation'}). Do NOT tell the "
@@ -1689,14 +1688,14 @@ class ReturnActionsIntegration:
         try:
             brands = await asyncio.to_thread(supabase_select, "brands", {"id": f"eq.{brand_id}"})
         except Exception as e:
-            logger.warning(f"[Autopilot] Could not verify Refund Autopilot flag for brand {brand_id} ({e}) — leaving action pending for human review")
+            logger.warning(f"[Autopilot] Could not verify refund flag; error_type={type(e).__name__} — leaving action pending for human review")
             return None
         if not brands or not brands[0].get("refund_autopilot_enabled"):
             return None
 
         from src.services.actions_service import actions_service
 
-        logger.info(f"[Autopilot] Attempting automatic refund for action {action_id} (order #{order_id})")
+        logger.info("[Autopilot] Attempting automatic refund; action/order identifiers omitted.")
         outcome = await actions_service.approve_action(
             tenant_id=tenant_id,
             action_id=action_id,
@@ -1718,7 +1717,7 @@ class ReturnActionsIntegration:
         # refunded, no valid payment transaction, etc.) or the action was
         # already actioned/claimed elsewhere — the action record already
         # reflects the real failure. Never claim success.
-        logger.warning(f"[Autopilot] Automatic refund failed for action {action_id}: {outcome.get('error')}")
+        logger.warning("[Autopilot] Automatic refund did not complete; failure detail omitted from logs.")
         return (
             "**REFUND AUTOPILOT FAILED — ESCALATED TO HUMAN REVIEW**: Automatic refund could not be "
             f"completed ({outcome.get('error') or 'Shopify did not confirm the refund'}). Do NOT tell the "
@@ -1836,7 +1835,7 @@ class ReturnActionsIntegration:
                     ticket_id=ticket_id,
                 )
             except Exception as e:
-                logger.warning(f"[ReturnActions] actions_service.create_action failed ({e}), falling back to legacy")
+                logger.warning(f"[ReturnActions] actions_service.create_action failed; error_type={type(e).__name__}; falling back to legacy")
 
         return await stage_pending_action(
             order_id=order_id,
@@ -1905,7 +1904,7 @@ class ReturnActionsIntegration:
                 if rows and rows[0].get("detected_order_id"):
                     order_id = rows[0]["detected_order_id"]
             except Exception as e:
-                logger.warning(f"[ReturnActions] Ticket order-context lookup failed (non-blocking): {e}")
+                logger.warning(f"[ReturnActions] Ticket order-context lookup failed (non-blocking); error_type={type(e).__name__}")
 
         if order_id and not email and existing_tool_results.get("orders_by_email"):
             email = existing_tool_results["orders_by_email"].get("email")
