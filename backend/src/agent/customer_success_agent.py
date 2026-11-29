@@ -1051,8 +1051,11 @@ class CustomerSuccessAgent:
                 return
             try:
                 await on_progress(stage, label)
-            except Exception:
-                logger.debug("[Agent] on_progress callback failed (non-blocking)", exc_info=True)
+            except Exception as progress_err:
+                logger.debug(
+                    "[Agent] on_progress callback failed (non-blocking); error_type=%s",
+                    type(progress_err).__name__,
+                )
 
         try:
             # channel is the real, already-set signal (v2_chat_widget.py sets
