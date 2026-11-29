@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import client, { extractErrorMessage } from '../api/client';
 import GmailUnverifiedNotice from './GmailUnverifiedNotice';
 
+const EMAIL_AI_PROCESSING_CONSENT_VERSION = '2026-11-28-v1';
+
 const buttonStyle = {
   padding: '7px 12px',
   border: '1px solid var(--border)',
@@ -66,7 +68,10 @@ export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onC
     if (!emailDataConsent) {
       throw new Error('Please review and accept the email processing notice before continuing.');
     }
-    await client.post('/api/brands/' + brandId + '/email-forwarding/consent');
+    await client.post('/api/brands/' + brandId + '/email-forwarding/consent', {
+      accepted: true,
+      policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION,
+    });
     const updated = await refresh();
     if (!updated?.ai_processing_consent_recorded) {
       throw new Error('Consent could not be confirmed. Refresh and try again.');
@@ -108,7 +113,10 @@ export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onC
     setMessage('');
     setError('');
     try {
-      await client.post('/api/brands/' + brandId + '/email-forwarding/consent');
+      await client.post('/api/brands/' + brandId + '/email-forwarding/consent', {
+      accepted: true,
+      policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION,
+    });
       const updated = await refresh();
       if (!updated?.ai_processing_consent_recorded) {
         throw new Error('Consent could not be confirmed. Refresh and try again.');
