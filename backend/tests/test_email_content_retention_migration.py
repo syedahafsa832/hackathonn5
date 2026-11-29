@@ -50,7 +50,7 @@ def test_retention_never_deletes_pending_human_review_quarantine_rows():
     quarantine_block = sql.split("DELETE FROM public.email_quarantine AS q", 1)[1].split(
         "GET DIAGNOSTICS v_quarantine_rows_deleted", 1
     )[0]
-    assert "WHERE q.status <> 'pending'" in quarantine_block
+    assert "WHERE lower(COALESCE(q.status, '')) <> 'pending'" in quarantine_block
     assert "AND (" in quarantine_block
     assert "q.expires_at < now()" in quarantine_block
 
