@@ -72,8 +72,9 @@ def supabase_select(table: str, params: dict = None) -> list:
     """SELECT from a Supabase table. params are query params like {'status': 'eq.open', 'order': 'created_at.desc'}"""
     try:
         resp = _session.get(_rest_url(table), headers=_headers(), params=params or {})
-        if resp.status_code >= 400:
-            logger.error(f"Supabase SELECT failed; table={table}; status_code={resp.status_code}; query/body omitted.")
+        status_code = resp.status_code
+        if status_code >= 400:
+            logger.error(f"Supabase SELECT failed; table={table}; status_code={status_code}; query/body omitted.")
             resp.raise_for_status()
         return resp.json()
     except Exception as e:
