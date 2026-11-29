@@ -35,6 +35,7 @@ UNSAFE_NAMES = {
     "_tn", "_prior_order_id", "tracking_number", "sender_email",
     "order_owner_email", "ticket_id", "action_id",
     "params", "match", "resp", "response", "host", "port", "client_host", "client_port", "ip_address",
+    "log_context",
 }
 
 
