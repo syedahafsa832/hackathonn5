@@ -658,7 +658,7 @@ class V3Tools:
             logger.info("[Tools] Back-in-stock alert registration requested; customer and product identifiers omitted.")
             return {"success": True, "message": f"Alert set. We will email {email} when {sku} is back."}
         except Exception as e:
-            return {"error": str(e)}
+            return {"error": "The back-in-stock alert could not be registered. Please try again."}
 
     async def escalate_ticket(self, ticket_id: str, reason: str) -> Dict[str, Any]:
         """Manually trigger an escalation for a ticket."""
