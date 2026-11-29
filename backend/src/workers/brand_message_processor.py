@@ -228,11 +228,11 @@ class BrandMessageProcessor:
                 "action_created": action_result.get("id") if action_result else None
             }
 
-            logger.info(f"[BRAND-PROCESSOR] ========== COMPLETE: {result} ==========")
+            logger.info("[BRAND-PROCESSOR] Message processing completed; result payload omitted from logs.")
             return result
 
         except Exception as e:
-            logger.error(f"[BRAND-PROCESSOR] ERROR: {str(e)}", exc_info=True)
+            logger.error(f"[BRAND-PROCESSOR] Message processing failed; error_type={type(e).__name__}")
             return {"ticket_id": None, "status": "error", "error": str(e)}
 
     # ==================== Helper Methods ====================
@@ -531,7 +531,7 @@ class BrandMessageProcessor:
                 supabase_insert("ai_conversations", assistant_row)
 
         except Exception as e:
-            logger.warning(f"[BRAND-PROCESSOR] Failed to log conversation: {e}")
+            logger.warning(f"[BRAND-PROCESSOR] Failed to log conversation; error_type={type(e).__name__}")
 
 
 # Global instance
