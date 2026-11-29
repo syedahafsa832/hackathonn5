@@ -125,7 +125,7 @@ def _verify_state(state: str) -> Optional[str]:
             return None
         return data.get("brand_id")
     except Exception as e:
-        logger.warning(f"[BrandGmail] State verification error: {e}")
+        logger.warning("[BrandGmail] OAuth state verification failed; error_type=%s", type(e).__name__)
         return None
 
 
@@ -298,7 +298,7 @@ class BrandGmailService:
             # URL-unsafe value the frontend can't map to a clear message.
             # A stable code is returned instead; Settings/Onboarding show
             # their own specific copy for it.
-            logger.error(f"[BrandGmail] Callback error for brand {brand_id}: {e}")
+            logger.error("[BrandGmail] Gmail OAuth callback failed; error_type=%s", type(e).__name__)
             err_str = str(e).lower()
             if "scope" in err_str:
                 # Google granted a different/narrower scope set than requested
@@ -384,11 +384,11 @@ class BrandGmailService:
                             f"{brand.get('id')} ({brand.get(email_field)}): {reason}"
                         )
                     else:
-                        logger.warning(f"[BrandGmail] Refresh failed for {brand.get('id')}: {type(e).__name__}: {e}")
+                        logger.warning("[BrandGmail] Gmail token refresh failed; error_type=%s", type(e).__name__)
                     return None
             return build("gmail", "v1", credentials=creds)
         except Exception:
-            logger.exception(f"[BrandGmail] Failed to build Gmail service for {brand.get('id')}")
+            logger.error("[BrandGmail] Gmail service initialization failed; error_type=%s", type(e).__name__)
             return None
 
     @staticmethod
@@ -528,7 +528,7 @@ class BrandGmailService:
                 "message_id": msg.get("Message-ID"),
             }
         except Exception as e:
-            logger.error(f"[BrandGmail] Send error for brand {brand.get('name')}: {e}")
+            logger.error("[BrandGmail] Gmail send failed; error_type=%s", type(e).__name__)
             return {"success": False, "error": str(e)}
 
     async def send_html_reply_in_thread(
