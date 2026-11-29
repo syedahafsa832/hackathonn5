@@ -14,6 +14,12 @@ PROTECTED_MODULES = (
     "src/services/email_forwarding_service.py",
     "src/api/routes/email.py",
     "src/agent/customer_success_agent.py",
+    "src/api/routes/agentic.py",
+    "src/services/rag_engine.py",
+    "src/services/brand_knowledge_service.py",
+    "src/services/ai_provider_manager.py",
+    "src/services/tracking_service.py",
+    "src/services/return_actions_integration.py",
 )
 
 UNSAFE_NAMES = {
@@ -24,7 +30,8 @@ UNSAFE_NAMES = {
     "tenant_error", "status_err", "loop_err", "update_err",
     "brand_err", "thread_err", "email_field", "gmail_email", "send_email",
     "query", "raw_content", "order_block", "action_context", "order_id",
-    "_tn", "_prior_order_id",
+    "_tn", "_prior_order_id", "tracking_number", "sender_email",
+    "order_owner_email", "ticket_id", "action_id",
 }
 
 
@@ -70,7 +77,7 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                 "early_err", "tenant_error", "status_err",
                                 "loop_err", "update_err", "brand_err", "thread_err",
                                 "_style_err", "_se", "_pve", "_te", "_tce",
-                                "_wce", "_pae", "_oe", "_rag_err", "progress_err",
+                                "_wce", "_pae", "_oe", "_rag_err", "progress_err", "_ae",
                             ):
                                 if f"type({exception_name}).__name__" in rendered:
                                     names.discard(exception_name)
