@@ -70,4 +70,4 @@ class ProviderRetryWorker:
                     logger.info(f"[ProviderRetryWorker] Retry job completed; outcome={outcome}; ticket identifier omitted.")
             except Exception as e:
                 logger.error(f"[ProviderRetryWorker] Retry attempt failed; error_type={type(e).__name__}; ticket identifier omitted.")
-                provider_retry_service.reschedule_or_exhaust(row, str(e))
+                provider_retry_service.reschedule_or_exhaust(row, type(e).__name__)
