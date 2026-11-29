@@ -381,7 +381,7 @@ class BrandGmailService:
                         reason = "OAuth client deleted" if "deleted_client" in err else "refresh token revoked or expired"
                         logger.error(
                             f"[BrandGmail] {connected_field} requires reconnect for "
-                            f"{brand.get('id')} ({brand.get(email_field)}): {reason}"
+                            f"brand_id={brand.get('id')}; reason={reason}"
                         )
                     else:
                         logger.warning("[BrandGmail] Gmail token refresh failed; error_type=%s", type(e).__name__)
