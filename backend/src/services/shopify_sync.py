@@ -42,8 +42,9 @@ class ShopifySyncService:
         
         while url:
             resp = requests.get(url, headers=self.headers, params=params)
-            if resp.status_code != 200:
-                logger.error(f"Failed to fetch Shopify products; status_code={resp.status_code}; response body omitted.")
+            response_status = resp.status_code
+            if response_status != 200:
+                logger.error(f"Failed to fetch Shopify products; status_code={response_status}; response body omitted.")
                 break
             
             data = resp.json()
@@ -79,8 +80,9 @@ class ShopifySyncService:
         
         while url:
             resp = requests.get(url, headers=self.headers, params=params)
-            if resp.status_code != 200:
-                logger.error(f"Failed to fetch Shopify orders; status_code={resp.status_code}; response body omitted.")
+            response_status = resp.status_code
+            if response_status != 200:
+                logger.error(f"Failed to fetch Shopify orders; status_code={response_status}; response body omitted.")
                 break
             
             data = resp.json()
