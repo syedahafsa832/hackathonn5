@@ -20,6 +20,7 @@ PROTECTED_MODULES = (
     "src/services/ai_provider_manager.py",
     "src/services/tracking_service.py",
     "src/services/return_actions_integration.py",
+    "src/lib/supabase_client.py",
 )
 
 UNSAFE_NAMES = {
@@ -32,6 +33,7 @@ UNSAFE_NAMES = {
     "query", "raw_content", "order_block", "action_context", "order_id",
     "_tn", "_prior_order_id", "tracking_number", "sender_email",
     "order_owner_email", "ticket_id", "action_id",
+    "params", "match", "resp", "response",
 }
 
 
