@@ -592,45 +592,21 @@ async def get_decision_queue(
 
 
 @router.post("/execute-action")
-async def execute_action(request: ExecuteActionRequest):
+async def execute_action(
+    request: ExecuteActionRequest,
+    tenant: TenantContext = Depends(get_current_tenant),
+):
     """
-    Execute the approved action (Exchange, Store Credit, or Escalate).
+    Retired demo endpoint.
+
+    This legacy route previously returned success-shaped responses without
+    executing or persisting any Shopify action. Real actions must use the
+    tenant-scoped action approval endpoints.
     """
-    try:
-        logger.info(f"Executing legacy agentic action; type={request.action_type}; action identifier omitted.")
-
-        if request.action_type == "exchange":
-            # Create exchange order in Shopify
-            return {
-                "success": True,
-                "message": "Exchange order created in Shopify",
-                "action_id": request.action_id,
-                "shopify_action": "exchange_created"
-            }
-        elif request.action_type == "store_credit":
-            # Issue store credit
-            return {
-                "success": True,
-                "message": "Store credit issued to customer",
-                "action_id": request.action_id,
-                "shopify_action": "store_credit_issued"
-            }
-        elif request.action_type == "escalate":
-            # Escalate to human
-            return {
-                "success": True,
-                "message": "Ticket escalated to human agent",
-                "action_id": request.action_id,
-                "shopify_action": "escalated"
-            }
-        else:
-            raise HTTPException(status_code=400, detail="Invalid action type")
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Legacy agentic action failed; error_type={type(e).__name__}")
-        raise HTTPException(status_code=500, detail="Action could not be processed") from e
+    raise HTTPException(
+        status_code=410,
+        detail="This legacy demo endpoint is retired. Use the tenant-scoped action approval workflow.",
+    )
 
 
 @router.get("/health")
