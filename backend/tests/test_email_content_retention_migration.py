@@ -45,6 +45,16 @@ def test_retention_scrubs_related_email_content_and_keeps_minimal_audit():
         assert required in sql
 
 
+def test_retention_never_deletes_pending_human_review_quarantine_rows():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    quarantine_block = sql.split("DELETE FROM public.email_quarantine AS q", 1)[1].split(
+        "GET DIAGNOSTICS v_quarantine_rows_deleted", 1
+    )[0]
+    assert "WHERE q.status <> 'pending'" in quarantine_block
+    assert "AND (" in quarantine_block
+    assert "q.expires_at < now()" in quarantine_block
+
+
 def test_retention_runs_on_a_schedule_without_purging_during_migration():
     sql = MIGRATION.read_text(encoding="utf-8")
     assert "CREATE EXTENSION IF NOT EXISTS pg_cron" in sql
