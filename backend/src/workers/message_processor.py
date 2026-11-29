@@ -1429,7 +1429,7 @@ class UnifiedMessageProcessor:
                         "email_sent_at": datetime.now(timezone.utc).isoformat()
                     })
                 except Exception as update_err:
-                    logger.warning(f"[EMAIL] Could not update ticket email_sent flag: {update_err}")
+                    logger.warning(f"[EMAIL] Could not update ticket email_sent flag; error_type={type(update_err).__name__}")
                 # Set first_response_at if this is the first reply
                 try:
                     t_rows = await asyncio.to_thread(supabase_select, "tickets", {"id": f"eq.{ticket_id}"})
