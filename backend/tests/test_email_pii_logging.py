@@ -13,6 +13,7 @@ PROTECTED_MODULES = (
     "src/services/intent_detector.py",
     "src/services/email_forwarding_service.py",
     "src/api/routes/email.py",
+    "src/agent/customer_success_agent.py",
 )
 
 UNSAFE_NAMES = {
@@ -22,6 +23,8 @@ UNSAFE_NAMES = {
     "e", "exc", "error", "fetch_err", "ts_err", "early_err",
     "tenant_error", "status_err", "loop_err", "update_err",
     "brand_err", "thread_err", "email_field", "gmail_email", "send_email",
+    "query", "raw_content", "order_block", "action_context", "order_id",
+    "_tn", "_prior_order_id",
 }
 
 
@@ -51,6 +54,14 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                 and part.value.func.id == "bool"
                             ):
                                 names.discard("reply_body")
+                            # Only a scalar length may be logged, never the
+                            # email/order/action content whose length is measured.
+                            if (
+                                isinstance(part.value, ast.Call)
+                                and isinstance(part.value.func, ast.Name)
+                                and part.value.func.id == "len"
+                            ):
+                                names.clear()
                             rendered = ast.unparse(part.value)
                             # A typed exception name is safe; raw exception text
                             # can echo customer content or provider request data.
@@ -58,6 +69,8 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                 "e", "exc", "error", "fetch_err", "ts_err",
                                 "early_err", "tenant_error", "status_err",
                                 "loop_err", "update_err", "brand_err", "thread_err",
+                                "_style_err", "_se", "_pve", "_te", "_tce",
+                                "_wce", "_pae", "_oe", "_rag_err", "progress_err",
                             ):
                                 if f"type({exception_name}).__name__" in rendered:
                                     names.discard(exception_name)
@@ -93,6 +106,13 @@ def test_email_pipeline_does_not_log_raw_exceptions():
                 continue
             if node.func.attr == "exception":
                 violations.append(f"{relative}:{node.lineno} uses logger.exception in email processing")
+            if any(
+                keyword.arg == "exc_info"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is True
+                for keyword in node.keywords
+            ):
+                violations.append(f"{relative}:{node.lineno} logs a traceback in email processing")
     assert not violations, "\\n".join(violations)
 
 
