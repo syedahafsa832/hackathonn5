@@ -184,8 +184,8 @@ def find_and_recover_stale_tickets(limit: int = 20) -> int:
         )
         recovered += 1
         logger.warning(
-            "[ProviderRetry] Recovered stale processing ticket; "
-            f"(retry {'queued' if queued else 'already existed'})"
+            f"[ProviderRetry] Recovered stale processing ticket; "
+            f"retry_queued={bool(queued)}; ticket identifier omitted."
         )
     return recovered
 
