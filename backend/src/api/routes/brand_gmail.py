@@ -12,6 +12,7 @@ import secrets
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, StrictBool
 from urllib.parse import quote
 
 from src.services.brand_gmail_service import brand_gmail_service
@@ -22,6 +23,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/brands", tags=["Gmail"])
 
 EMAIL_AI_PROCESSING_CONSENT_VERSION = "2026-11-28-v1"
+
+
+class EmailAIProcessingConsentRequest(BaseModel):
+    accepted: StrictBool
+    policy_version: str
 
 
 def _get_owned_brand(brand_id: str, tenant: TenantContext) -> dict:
@@ -204,9 +210,14 @@ async def confirm_email_forwarding(
 @router.post("/{brand_id}/email-forwarding/consent")
 async def record_email_ai_processing_consent(
     brand_id: str,
+    payload: EmailAIProcessingConsentRequest,
     tenant: TenantContext = Depends(require_tenant_admin),
 ):
-    """Record a tenant admin's explicit consent for forwarded email processing."""
+    """Record a version-matched affirmative consent action from a tenant admin."""
+    if payload.accepted is not True:
+        raise HTTPException(status_code=400, detail="Email processing consent must be explicitly accepted.")
+    if payload.policy_version != EMAIL_AI_PROCESSING_CONSENT_VERSION:
+        raise HTTPException(status_code=409, detail="The email processing notice has changed. Review the current notice and try again.")
     brand = _get_owned_brand(brand_id, tenant)
     if not brand.get("inbound_email_token"):
         raise HTTPException(status_code=409, detail="Create the forwarding address before recording consent.")
