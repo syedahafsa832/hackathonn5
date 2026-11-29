@@ -7,6 +7,23 @@
 -- This migration schedules the cleanup; it does not execute a purge at deploy
 -- time. The first scheduled run executes at 03:00 UTC.
 
+-- Scrub legacy raw exception text that earlier versions persisted in
+-- retry diagnostics and ticket escalation_reason. These are operational
+-- details, not customer-visible content; keep only stable status categories.
+UPDATE public.ai_response_retries
+SET last_error = CASE lower(COALESCE(status, ''))
+    WHEN 'pending' THEN 'provider_retry_pending'
+    WHEN 'processing' THEN 'provider_retry_processing'
+    WHEN 'exhausted' THEN 'provider_retry_exhausted'
+    WHEN 'cancelled' THEN 'provider_retry_cancelled'
+    ELSE NULL
+END
+WHERE last_error IS NOT NULL;
+
+UPDATE public.tickets
+SET escalation_reason = 'An internal processing error occurred. Human review is required.'
+WHERE escalation_reason ILIKE 'System error:%';
+
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
 GRANT USAGE ON SCHEMA cron TO postgres;
