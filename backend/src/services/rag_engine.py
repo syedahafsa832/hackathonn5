@@ -67,7 +67,7 @@ class RAGEngine:
                 source = res.get("source_name", "Knowledge Base")
                 content = res.get("content", "")
                 similarity = res.get("similarity", 0)
-                logger.info(f"[RAG] Found match: {source} (similarity: {similarity:.2f})")
+                logger.info(f"[RAG] Found knowledge-base match (similarity: {similarity:.2f}); source name omitted from logs.")
                 context_parts.append(f"[{source}]: {content}")
 
             return "\n\n".join(context_parts)
