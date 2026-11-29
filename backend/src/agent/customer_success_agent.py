@@ -566,9 +566,13 @@ def _enforce_no_unconfirmed_action_success(
         or authoritative_action_type in _AUTHORITATIVE_ACTION_TYPES_REQUIRING_COMPLETION_CHECK
     )
     if is_action_reply and _FALSE_SUCCESS_RE.search(structured.get("reply_body") or ""):
+        # Only low-sensitivity enum fields are logged; do not interpolate the
+        # model's structured payload, which may also contain customer/order data.
+        reported_intent = structured.get("intent")
+        reported_action = structured.get("action_detected")
         logger.warning(
-            f"[Agent] Reply claimed unconfirmed action success (intent={structured.get('intent')}, "
-            f"action_detected={structured.get('action_detected')}) — overriding"
+            f"[Agent] Reply claimed unconfirmed action success "
+            f"(intent={reported_intent}, action_detected={reported_action}) — overriding"
         )
         structured["reply_body"] = (
             "I've received your request and sent it to our team to confirm before anything "
