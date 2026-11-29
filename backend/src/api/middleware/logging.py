@@ -24,9 +24,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         logger.info(f"[{request_id}] {request.method} {request.url.path}", extra={
             'request_id': request_id,
             'method': request.method,
-            'path': request.url.path,
-            'client_host': request.client.host,
-            'client_port': request.client.port
+            'path': request.url.path
         })
 
         # Process the request
