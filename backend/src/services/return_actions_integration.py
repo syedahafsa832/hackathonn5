@@ -1578,7 +1578,7 @@ class ReturnActionsIntegration:
         )
 
         if outcome.get("success"):
-            logger.info(f"[Autopilot] Cancellation completed automatically for action {action_id}")
+            logger.info("[Autopilot] Cancellation completed automatically; action identifier omitted.")
             return (
                 "**CANCEL COMPLETED AUTOMATICALLY**: Cancellation Autopilot verified every safety check and "
                 "Shopify has confirmed the order is cancelled. Tell the customer, briefly and naturally: "
@@ -1704,7 +1704,7 @@ class ReturnActionsIntegration:
         )
 
         if outcome.get("success"):
-            logger.info(f"[Autopilot] Refund completed automatically for action {action_id}")
+            logger.info("[Autopilot] Refund completed automatically; action identifier omitted.")
             amount = (outcome.get("execution_result") or {}).get("amount")
             amount_str = f" of ${amount:.2f}" if isinstance(amount, (int, float)) else ""
             return (
