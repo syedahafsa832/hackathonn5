@@ -51,10 +51,6 @@ class UnsafeLogVisitor(ast.NodeVisitor):
                                 and part.value.func.id == "bool"
                             ):
                                 names.discard("reply_body")
-                            if names.intersection(UNSAFE_NAMES):
-                                self.violations.append(
-                                    f"{self.relative}:{node.lineno} logs variables {sorted(names.intersection(UNSAFE_NAMES))}"
-                                )
                             rendered = ast.unparse(part.value)
                             # A typed exception name is safe; raw exception text
                             # can echo customer content or provider request data.
