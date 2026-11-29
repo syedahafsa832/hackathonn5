@@ -121,7 +121,7 @@ class EmailPoller:
                 try:
                     await self._send_csat_surveys()
                 except Exception as e:
-                    logger.error(f"[CSAT] Survey send failed: {e}")
+                    logger.error(f"[CSAT] Survey send failed; error_type={type(e).__name__}")
 
             # Few brands (e.g. live testing) → poll faster since there's headroom
             sleep_interval = 10 if 0 < brand_count <= 2 else self.poll_interval
@@ -140,7 +140,7 @@ class EmailPoller:
             from src.services.brand_gmail_service import brand_gmail_service
             connected_brands = brand_gmail_service.get_connected_brands()
         except Exception as e:
-            logger.error(f"Could not load connected brands: {e}")
+            logger.error(f"Could not load connected brands; error_type={type(e).__name__}")
             connected_brands = []
 
         # Forwarding-mode brands still have Gmail connected for outbound send,
@@ -167,7 +167,7 @@ class EmailPoller:
                 try:
                     await self._poll_brand_inbox(brand, all_brand_emails)
                 except Exception as e:
-                    logger.exception(f"[Poller] Brand {brand.get('id')} poll failed")
+                    logger.error(f"[Poller] Brand poll failed for brand_id={brand.get('id')}; error_type={type(e).__name__}")
 
             await asyncio.gather(*[_poll_one(b) for b in brands])
             return len(brands)
@@ -228,7 +228,7 @@ class EmailPoller:
             try:
                 emails = await brand_gmail_service.get_new_emails(brand, max_results=50, since_dt=since_dt)
             except Exception as fetch_err:
-                logger.error(f"[Poller] Gmail fetch failed for brand '{brand.get('name')}': {fetch_err} — skipping last_polled_at update to retry next cycle")
+                logger.error(f"[Poller] Gmail fetch failed for brand_id={brand.get('id')}; error_type={type(fetch_err).__name__}; cursor unchanged for retry")
                 return
             logger.info(f"[POLL] Messages found: {len(emails)}")
             processed_count = 0
@@ -494,10 +494,10 @@ class EmailPoller:
                     )
                     logger.debug(f"[Poller] Updated last_polled_at for brand '{brand.get('name')}' to {new_cursor.isoformat()}")
                 except Exception as ts_err:
-                    logger.warning(f"[Poller] Could not update last_polled_at for brand {brand_id}: {ts_err}")
+                    logger.warning(f"[Poller] Could not update poll cursor for brand {brand_id}; error_type={type(ts_err).__name__}")
 
         except Exception as e:
-            logger.error(f"[Poller] Error polling brand '{brand.get('name')}': {e}")
+            logger.error(f"[Poller] Error polling brand_id={brand.get('id')}; error_type={type(e).__name__}")
 
     # ── CSAT surveys ──────────────────────────────────────────────────────
 
@@ -708,11 +708,11 @@ class EmailPoller:
                     if send_result.get("success"):
                         logger.info(f"[CSAT] Sent survey for ticket {ticket['id']}; recipient omitted from logs.")
                     else:
-                        logger.warning(f"[CSAT] Survey send failed for ticket {ticket['id']}: {send_result.get('error')}")
+                        logger.warning(f"[CSAT] Survey send failed for ticket {ticket['id']}; provider error detail omitted")
                 except Exception as e:
-                    logger.warning(f"[CSAT] Could not send survey for ticket {ticket['id']}: {e}")
+                    logger.warning(f"[CSAT] Could not send survey for ticket {ticket['id']}; error_type={type(e).__name__}")
         except Exception as e:
-            logger.error(f"[CSAT] _send_csat_surveys error: {e}")
+            logger.error(f"[CSAT] _send_csat_surveys failed; error_type={type(e).__name__}")
 
     # ── Legacy global inbox fallback ───────────────────────────────────────
 
