@@ -187,7 +187,7 @@ class ShopifyClient:
 
         if resp.status_code == 404:
             raise ShopifyError(
-                f"Resource not found: {context}",
+                "The requested Shopify resource was not found.",
                 ShopifyErrorCode.ORDER_NOT_FOUND,
                 404
             )
@@ -349,7 +349,7 @@ class ShopifyClient:
         except Exception as e:
             logger.error(f"[Shopify] API request failed; error_type={type(e).__name__}")
             raise ShopifyError(
-                f"Unexpected error: {str(e)}",
+                "Shopify request failed unexpectedly. Please retry or contact support.",
                 ShopifyErrorCode.UNKNOWN_ERROR
             )
 
