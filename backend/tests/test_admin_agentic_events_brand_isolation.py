@@ -381,3 +381,23 @@ def test_agentic_inventory_lookup_fails_closed_without_tenant_brands():
 
     assert result is None
     mock_select.assert_not_called()
+
+
+
+def test_legacy_agentic_execute_action_never_returns_fake_success():
+    app.dependency_overrides[get_current_tenant] = _as_tenant_a
+    resp = client.post("/api/agentic/execute-action", json={
+        "action_id": "demo-action",
+        "action_type": "refund",
+    })
+    assert resp.status_code == 410
+    assert resp.json()["detail"].startswith("This legacy demo endpoint is retired")
+    assert "success" not in resp.json()
+
+
+def test_legacy_agentic_execute_action_requires_authentication():
+    resp = client.post("/api/agentic/execute-action", json={
+        "action_id": "demo-action",
+        "action_type": "refund",
+    })
+    assert resp.status_code == 401
