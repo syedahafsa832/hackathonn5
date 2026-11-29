@@ -171,7 +171,7 @@ class BrandMessageProcessor:
             )
 
             ticket_id = ticket.get("id")
-            logger.info(f"[BRAND-PROCESSOR] Ticket created: {ticket_id} (status: {ticket_status})")
+            logger.info(f"[BRAND-PROCESSOR] Ticket created; status={ticket_status}; ticket identifier omitted.")
 
             # ========== STAGE 7: ACTION DETECTION ==========
             action_result = await self._detect_and_create_action(
