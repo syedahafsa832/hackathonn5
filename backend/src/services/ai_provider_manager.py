@@ -271,7 +271,8 @@ class AIProviderManager:
                 ))
                 return response.data[0].embedding
             except Exception as e:
-                logger.warning(f"[AI_PROVIDER] embedding attempt failed provider={provider.label} reason={_describe(e)}")
+                failure_reason = _describe(e)
+                logger.warning(f"[AI_PROVIDER] embedding attempt failed provider={provider.label} reason={failure_reason}")
 
         logger.error(f"[AI_PROVIDER] all {len(providers)} embedding provider(s) exhausted")
         return None
@@ -314,9 +315,8 @@ class AIProviderManager:
         (e.g. intent_detector.py's plain-text completions) are completely
         unaffected by leaving this None.
 
-        log_context, when given (e.g. a ticket id), is appended to the
-        validation-failure log line only, to correlate it with the request
-        that triggered it - optional, never required.
+        log_context is accepted for backwards compatibility but is never
+        written to logs because callers may supply customer-linked identifiers.
 
         usage is a dict: {prompt_tokens, completion_tokens, total_tokens}
         (each None if the provider's response didn't include a `.usage`
@@ -394,7 +394,6 @@ class AIProviderManager:
                         logger.error(
                             f"[AI_PROVIDER] validation_failed provider={provider.label} model={provider.model} "
                             f"failure_type={validation_failure}"
-                            + (f" context={log_context}" if log_context else "")
                             + f" after {time.monotonic() - t_start:.2f}s"
                             + (" - retrying same provider once" if will_retry else " - treating as failed attempt, trying next provider")
                         )
@@ -465,7 +464,6 @@ class AIProviderManager:
                 logger.error(
                     f"[AI_PROVIDER][DeepSeek] Emergency allowance exhausted ({used}/{DEEPSEEK_MAX_INVOCATIONS}) "
                     f"— not calling DeepSeek, falling through to standard provider-exhausted handling"
-                    + (f" context={log_context}" if log_context else "")
                 )
             else:
                 deepseek_provider = _Provider("deepseek_emergency", DEEPSEEK_API_KEY, DEEPSEEK_MODEL, base_url=DEEPSEEK_API_BASE_URL)
@@ -476,7 +474,7 @@ class AIProviderManager:
 
                 logger.warning(
                     f"[AI_PROVIDER][DeepSeek] Emergency fallback attempt {used + 1}/{DEEPSEEK_MAX_INVOCATIONS} "
-                    f"for tenant={tenant_id}" + (f" context={log_context}" if log_context else "")
+                    f"for tenant={tenant_id}"
                 )
                 t_start = time.monotonic()
                 response = None
