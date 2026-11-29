@@ -33,3 +33,15 @@ def test_activation_requires_current_consent_and_consent_endpoint_records_it():
     assert 'email_ai_processing_consent_at' in source
     assert 'email_ai_processing_consent_version' in source
     assert 'Review and accept the email AI-processing consent' in source
+
+
+
+def test_consent_endpoint_requires_affirmative_versioned_payload():
+    route = (BACKEND / "src/api/routes/brand_gmail.py").read_text(encoding="utf-8")
+    ui = (BACKEND.parent / "dashboard/src/components/EmailForwardingSetup.jsx").read_text(encoding="utf-8")
+    assert "payload: EmailAIProcessingConsentRequest" in route
+    assert "accepted: StrictBool" in route
+    assert "if payload.accepted is not True" in route
+    assert "payload.policy_version != EMAIL_AI_PROCESSING_CONSENT_VERSION" in route
+    assert ui.count("accepted: true") == 2
+    assert ui.count("policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION") == 2
