@@ -34,7 +34,7 @@ class ProviderRetryWorker:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[ProviderRetryWorker] Error in retry cycle: {e}", exc_info=True)
+                logger.error(f"[ProviderRetryWorker] Retry cycle failed; error_type={type(e).__name__}")
             try:
                 await asyncio.sleep(self.check_interval)
             except asyncio.CancelledError:
@@ -67,7 +67,7 @@ class ProviderRetryWorker:
                 if outcome == "retryable_failure":
                     provider_retry_service.reschedule_or_exhaust(row, result.get("error", ""))
                 else:
-                    logger.info(f"[ProviderRetryWorker] ticket={row.get('ticket_id')} outcome={outcome}")
+                    logger.info(f"[ProviderRetryWorker] Retry job completed; outcome={outcome}; ticket identifier omitted.")
             except Exception as e:
-                logger.error(f"[ProviderRetryWorker] retry_pending_response failed for ticket={row.get('ticket_id')}: {e}", exc_info=True)
+                logger.error(f"[ProviderRetryWorker] Retry attempt failed; error_type={type(e).__name__}; ticket identifier omitted.")
                 provider_retry_service.reschedule_or_exhaust(row, str(e))
