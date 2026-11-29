@@ -2059,7 +2059,6 @@ class CustomerSuccessAgent:
                     temperature=0.1,
                     response_format={"type": "json_object"},
                     validate_response=_validate_ai_json_reply,
-                    log_context=ticket_id or "",
                     tenant_id=tenant_id,
                     # Workspace-derived email content must not flow to DeepSeek.
                     allow_deepseek_fallback=(
