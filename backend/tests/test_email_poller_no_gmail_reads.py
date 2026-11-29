@@ -15,3 +15,24 @@ def test_poller_does_not_use_global_gmail_inbox_when_no_brands_connected():
 
     assert result == 0
     global_poll.assert_not_awaited()
+
+
+
+def test_global_gmail_fallback_cannot_import_or_call_legacy_mailbox_reader():
+    import inspect
+    source = inspect.getsource(EmailPoller._poll_global_inbox)
+    assert "production.channels.gmail_handler" not in source
+    assert "gmail_handler" not in source
+    assert "get_new_emails" not in source
+
+
+def test_gmail_service_oauth_scope_is_send_only():
+    from src.services.brand_gmail_service import BrandGmailService, SEND_ONLY_SCOPES
+
+    assert SEND_ONLY_SCOPES == [
+        "https://www.googleapis.com/auth/gmail.send",
+        "openid",
+        "email",
+    ]
+    with pytest.raises(ValueError, match="inbox access is retired"):
+        BrandGmailService().get_auth_url("test-brand")
