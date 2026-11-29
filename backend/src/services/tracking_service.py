@@ -248,14 +248,14 @@ async def get_tracking_status(
     if cached and cached[0] > now:
         stats["cache_hit"] += 1
         _last_failure_reason = None
-        logger.info(f"[Tracking] Cache hit for {carrier_slug}/{tracking_number}")
+        logger.info(f"[Tracking] Cache hit for carrier={carrier_slug}; tracking identifier omitted.")
         return cached[1]
 
     if now < _cooldown_until:
         stats["skipped_cooldown"] += 1
         _last_failure_reason = TRACKING_PROVIDER_UNAVAILABLE
         logger.warning(
-            f"[Tracking] Skipping Aftership call for {carrier_slug}/{tracking_number} — "
+            f"[Tracking] Skipping Aftership call for carrier={carrier_slug} — "
             f"in failure cooldown ({int(_cooldown_until - now)}s remaining)"
         )
         return None
@@ -266,7 +266,7 @@ async def get_tracking_status(
         "Content-Type": "application/json",
     }
     stats["requests"] += 1
-    logger.info(f"[Tracking] Requesting Aftership status for {carrier_slug}/{tracking_number}")
+    logger.info(f"[Tracking] Requesting Aftership status for carrier={carrier_slug}; tracking identifier omitted.")
     started = time.monotonic()
     try:
         res = await _fetch_tracking(url, headers)
@@ -275,19 +275,19 @@ async def get_tracking_status(
             stats["not_found"] += 1
             _record_success()  # a clean 404 answer means Aftership itself is healthy
             _last_failure_reason = TRACKING_NOT_FOUND
-            logger.info(f"[Tracking] {carrier_slug}/{tracking_number} not found in Aftership (404, {elapsed_ms}ms)")
+            logger.info(f"[Tracking] Aftership returned not-found (404, {elapsed_ms}ms); tracking identifier omitted.")
             return None
         if res.status_code == 429:
             stats["http_error"] += 1
             _record_failure()
             _last_failure_reason = TRACKING_PROVIDER_RATE_LIMIT
-            logger.warning(f"[Tracking] Aftership rate-limited us for {carrier_slug}/{tracking_number} ({elapsed_ms}ms)")
+            logger.warning(f"[Tracking] Aftership rate-limited the request ({elapsed_ms}ms); tracking identifier omitted.")
             return None
         if res.status_code != 200:
             stats["http_error"] += 1
             _record_failure()
             _last_failure_reason = TRACKING_PROVIDER_ERROR
-            logger.warning(f"[Tracking] Aftership returned {res.status_code} for {carrier_slug}/{tracking_number} ({elapsed_ms}ms)")
+            logger.warning(f"[Tracking] Aftership returned status={res.status_code} ({elapsed_ms}ms); tracking identifier omitted.")
             return None
 
         data = res.json()
@@ -303,7 +303,7 @@ async def get_tracking_status(
             for cp in checkpoints[-3:]
         ]
 
-        logger.info(f"[Tracking] Aftership responded for {carrier_slug}/{tracking_number}: status={tracking.get('tag')} ({elapsed_ms}ms)")
+        logger.info(f"[Tracking] Aftership responded; status={tracking.get('tag')} ({elapsed_ms}ms); tracking identifier omitted.")
 
         latest_message = latest.get("message")
         normalized = normalize_status(tracking.get("tag"), latest_message)
@@ -344,21 +344,21 @@ async def get_tracking_status(
         stats["timeout"] += 1
         _record_failure()
         _last_failure_reason = TRACKING_PROVIDER_TIMEOUT
-        logger.warning(f"[Tracking] Aftership timed out for {carrier_slug}/{tracking_number} ({elapsed_ms}ms)")
+        logger.warning(f"[Tracking] Aftership timed out ({elapsed_ms}ms); tracking identifier omitted.")
         return None
     except _RetryableTrackingError as e:
         elapsed_ms = int((time.monotonic() - started) * 1000)
         stats["http_error"] += 1
         _record_failure()
         _last_failure_reason = TRACKING_PROVIDER_ERROR
-        logger.warning(f"[Tracking] Aftership failed after retry for {carrier_slug}/{tracking_number} ({elapsed_ms}ms): {e}")
+        logger.warning(f"[Tracking] Aftership failed after retry ({elapsed_ms}ms); error_type={type(e).__name__}")
         return None
     except Exception as e:
         elapsed_ms = int((time.monotonic() - started) * 1000)
         stats["exception"] += 1
         _record_failure()
         _last_failure_reason = TRACKING_PROVIDER_ERROR
-        logger.warning(f"[Tracking] Aftership error for {carrier_slug}/{tracking_number} ({elapsed_ms}ms): {e}")
+        logger.warning(f"[Tracking] Aftership error ({elapsed_ms}ms); error_type={type(e).__name__}")
         return None
 
 
