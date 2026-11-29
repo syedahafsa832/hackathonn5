@@ -373,8 +373,9 @@ class IntentDetector:
                 exchange_target = str(exchange_target).strip()[:200] or None
 
             logger.info(
-                f"[Intent] LLM → {action_type} conf={confidence:.2f} order={order_id} "
-                f"exchange_target={exchange_target!r} tokens={usage['total_tokens']} latency_ms={usage['latency_ms']}"
+                f"[Intent] LLM classification action_type={action_type} "
+                f"confidence={confidence:.2f} tokens={usage['total_tokens']} "
+                f"latency_ms={usage['latency_ms']}; customer/order fields omitted."
             )
             return IntentResult(
                 action_type, order_id, raw_address, confidence, "llm",
