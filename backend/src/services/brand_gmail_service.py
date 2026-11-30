@@ -1,9 +1,9 @@
 """
-Per-Brand Gmail OAuth Service
-==============================
-Each brand can connect its own Gmail inbox.
-Credentials (OAuth tokens) are stored per-brand in the brands table.
-The shared Google Cloud project client_id/secret comes from env vars.
+Gmail send-only OAuth service
+=============================
+Merchants connect a Gmail account only to send authorised support replies.
+Inbound support messages arrive through merchant-configured email forwarding.
+Send-only OAuth credentials are stored per brand in the brands table.
 """
 import os
 import json
@@ -19,46 +19,17 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import make_msgid
 
-import tenacity
 from src.services.email_layout import render_plain_text_email_html
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 
 logging.getLogger('googleapiclient.discovery_cache').setLevel(logging.ERROR)
 
-# Transient Gmail API failures (server-side/rate-limit) worth one bounded
-# retry with backoff+jitter - never permanent auth/permission errors (401/
-#403), which a retry can't fix and would only delay the real failure.
-_TRANSIENT_GMAIL_STATUSES = {429, 500, 502, 503, 504}
-
-
-def _is_transient_http_error(exc: BaseException) -> bool:
-    return isinstance(exc, HttpError) and getattr(exc, "status_code", None) in _TRANSIENT_GMAIL_STATUSES
-
-
-@tenacity.retry(
-    retry=tenacity.retry_if_exception(_is_transient_http_error),
-    stop=tenacity.stop_after_attempt(3),  # 1 try + up to 2 retries
-    wait=tenacity.wait_exponential_jitter(initial=0.5, max=4),
-    reraise=True,
-)
-def _batch_modify_with_retry(svc, message_id: str, remove_label_ids: list) -> None:
-    svc.users().messages().batchModify(
-        userId="me",
-        body={"ids": [message_id], "removeLabelIds": remove_label_ids},
-    ).execute()
-
 from src.lib.supabase_client import supabase_select, supabase_update
-# Reused as-is from shopify_service.py — generic string-in/string-out AES-256-GCM
-# helpers, not Shopify-specific. gmail_token was the one credential in this
-# codebase still written to the database in plaintext (Shopify tokens already
-# went through this). decrypt_token() already handles legacy plaintext values
-# gracefully (returns them unchanged when they don't match a known ciphertext
-# format), so existing connected brands keep working and get re-encrypted the
-# next time their token is refreshed/rewritten — no separate migration needed.
+# Reuse the application's AES-256-GCM helpers to protect Gmail send-only
+# credentials at rest.
 from src.services.shopify_service import encrypt_token, decrypt_token
 
 logger = logging.getLogger(__name__)
@@ -71,19 +42,6 @@ SEND_ONLY_SCOPES = [
     'email',
 ]
 _STATE_TTL = 600  # 10-minute OAuth window
-
-
-class FetchedEmails(list):
-    """A plain list of email dicts everywhere it's used (iteration, len(),
-    indexing) - existing callers/tests that mock get_new_emails with a bare
-    list are unaffected. Also carries fetch_failures: how many messages
-    Gmail's search matched that could NOT be retrieved this poll (genuine
-    content-fetch errors only, not a cosmetic mark-as-read failure - see
-    _get_new_emails_sync). email_poller.py reads this to make its
-    "fetched=X processed=Y failures=Z" summary log accurate; a plain list
-    (as every existing mock still returns) reports 0 via getattr's default,
-    identical to today's behavior."""
-    fetch_failures = 0
 
 
 def _state_key() -> bytes:
@@ -392,56 +350,6 @@ class BrandGmailService:
             return None
 
     @staticmethod
-    def _decode_body(payload: dict) -> str:
-        """Decode full email body from Gmail API payload (base64url encoded)."""
-        import base64
-
-        def _decode(data: str) -> str:
-            try:
-                padded = data + "=" * (4 - len(data) % 4)
-                return base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace")
-            except Exception:
-                return ""
-
-        parts = payload.get("parts", [])
-        if not parts:
-            return _decode(payload.get("body", {}).get("data", ""))
-
-        # Prefer text/plain; fall back to text/html
-        plain = ""
-        html = ""
-        for part in parts:
-            mime = part.get("mimeType", "")
-            if mime == "text/plain":
-                plain = _decode(part.get("body", {}).get("data", ""))
-            elif mime == "text/html":
-                html = _decode(part.get("body", {}).get("data", ""))
-            elif mime.startswith("multipart/"):
-                nested = BrandGmailService._decode_body(part)
-                if nested and not plain:
-                    plain = nested
-        return plain or html
-
-    async def get_new_emails(self, brand: dict, max_results: int = 10, since_dt=None) -> "FetchedEmails":
-        """Fetch + mark-as-read emails for one brand received after since_dt (or unread if no timestamp).
-        Raises on network/API failure so the caller can skip updating last_polled_at.
-
-        The Google API client is fully synchronous, so the actual work runs in a thread —
-        this lets the poller's asyncio.gather() across brands achieve real concurrency
-        instead of each brand blocking the event loop in turn."""
-        return await asyncio.to_thread(self._get_new_emails_sync, brand, max_results, since_dt)
-
-    def _get_new_emails_sync(self, brand: dict, max_results: int = 10, since_dt=None) -> "FetchedEmails":
-        """Legacy Gmail inbox polling is permanently disabled.
-
-        Incoming support messages are delivered through merchant-configured
-        forwarding to tResolv's inbound address. The Gmail API is send-only.
-        This method intentionally never calls users.messages.list/get/modify.
-        """
-        logger.info("[BrandGmail] Inbox polling is retired; incoming mail uses forwarding.")
-        return FetchedEmails()
-
-    @staticmethod
     def _build_message(
         body: str,
         in_reply_to: str = None,
@@ -599,10 +507,6 @@ class BrandGmailService:
         except Exception as e:
             logger.error(f"[BrandGmail] Thread reply error for brand {brand.get('id')}; error_type={type(e).__name__}")
             return {"success": False, "error": str(e)}
-
-    def get_connected_brands(self) -> List[dict]:
-        """Legacy inbox polling is retired; no Gmail inbox accounts are polled."""
-        return []
 
 
 brand_gmail_service = BrandGmailService()
