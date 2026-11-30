@@ -136,3 +136,8 @@ def test_filter_log_cleanup_function_uses_complete_dollar_quoting():
     assert "\nAS $$\n" in function_block
     assert "\n$$;\n" in function_block
     assert "\nAS $\n" not in function_block
+
+def test_retention_does_not_override_supabase_managed_cron_table_privileges():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    assert "GRANT USAGE ON SCHEMA cron TO postgres;" in sql
+    assert "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA cron TO postgres;" not in sql
