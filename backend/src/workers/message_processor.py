@@ -351,7 +351,7 @@ class UnifiedMessageProcessor:
             entitlement = plan_service.check_ai_entitlement(tenant_id)
             if not entitlement["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] AI entitlement denied for tenant {tenant_id} "
+                    "[PROCESSOR] AI entitlement denied; tenant identifier omitted "
                     f"(plan={entitlement['plan']} reason={entitlement['reason']}) — routing to human, no AI call made"
                 )
                 if early_ticket_id:
@@ -376,7 +376,7 @@ class UnifiedMessageProcessor:
             limit_check = plan_service.can_process_ticket(tenant_id)
             if not limit_check["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] Daily ticket limit reached for tenant {tenant_id} "
+                    "[PROCESSOR] Daily ticket limit reached; tenant identifier omitted "
                     f"(plan={limit_check['plan']} used={limit_check['used']}/{limit_check['limit']}) — queuing without AI reply"
                 )
                 if early_ticket_id:
@@ -434,7 +434,7 @@ class UnifiedMessageProcessor:
             ai_limit_check = plan_service.check_limit(tenant_id, "ai_replies")
             if not ai_limit_check["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] AI-reply limit reached for tenant {tenant_id} "
+                    "[PROCESSOR] AI-reply limit reached; tenant identifier omitted "
                     f"(plan={ai_limit_check['plan']} used={ai_limit_check['used']}/{ai_limit_check['limit']}) — routing to human"
                 )
                 if early_ticket_id:
