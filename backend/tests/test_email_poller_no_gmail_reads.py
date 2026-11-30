@@ -1,5 +1,6 @@
 """Ensure the legacy polling scheduler never falls back to any Gmail inbox."""
 import asyncio
+import inspect
 import pytest
 from unittest.mock import AsyncMock, patch
 
