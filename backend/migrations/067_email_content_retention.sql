@@ -1,4 +1,4 @@
--- 066: Enforce a 90-day retention period for resolved email support content.
+-- 067: Enforce a 90-day retention period for resolved email support content.
 --
 -- Active/open/escalated conversations are retained while the support case is
 -- active. A resolved/closed email ticket and its associated AI transcript are
