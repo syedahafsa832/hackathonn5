@@ -139,7 +139,7 @@ class AIProviderManager:
         if not self._providers:
             logger.warning("[AI_PROVIDER] No Mistral API keys configured — AI replies will escalate immediately")
         else:
-            logger.info(f"[AI_PROVIDER] Configured providers: {[p.label for p in self._providers]}")
+            logger.info("[AI_PROVIDER] Configured provider count=%s", len(self._providers))
 
     def _load_providers(self) -> List[_Provider]:
         providers = []
@@ -474,7 +474,7 @@ class AIProviderManager:
 
                 logger.warning(
                     f"[AI_PROVIDER][DeepSeek] Emergency fallback attempt {used + 1}/{DEEPSEEK_MAX_INVOCATIONS} "
-                    f"for tenant={tenant_id}"
+                    "tenant identifier omitted"
                 )
                 t_start = time.monotonic()
                 response = None
