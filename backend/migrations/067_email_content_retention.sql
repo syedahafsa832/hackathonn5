@@ -27,7 +27,8 @@ WHERE escalation_reason ILIKE 'System error:%';
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
 GRANT USAGE ON SCHEMA cron TO postgres;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA cron TO postgres;
+-- Supabase manages the postgres role's access to cron.job and cron.job_run_details.
+-- Do not grant all table privileges here; that would undo Supabase's restricted cron permissions.
 
 ALTER TABLE public.system_settings
     ALTER COLUMN data_retention_days SET DEFAULT 90;
@@ -61,7 +62,7 @@ CREATE OR REPLACE FUNCTION public.purge_expired_email_filter_log_batch()
 RETURNS integer
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
-AS $
+AS $$
 DECLARE
     v_rows_deleted integer := 0;
 BEGIN
@@ -87,7 +88,7 @@ BEGIN
     GET DIAGNOSTICS v_rows_deleted = ROW_COUNT;
     RETURN v_rows_deleted;
 END;
-$;
+$$;
 
 -- This maintenance function is callable only by the cron owner.
 REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM PUBLIC;
