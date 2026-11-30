@@ -78,3 +78,41 @@ def test_retention_migration_scrubs_historical_raw_exception_text():
     assert "UPDATE public.tickets" in sql
     assert "WHERE escalation_reason ILIKE 'System error:%'" in sql
     assert "An internal processing error occurred. Human review is required." in sql
+
+def test_filter_log_cleanup_is_batched_and_runs_independently():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    batch_function = sql.split(
+        "CREATE OR REPLACE FUNCTION public.purge_expired_email_filter_log_batch()",
+        1,
+    )[1].split("CREATE OR REPLACE FUNCTION public.purge_expired_email_support_content()", 1)[0]
+    assert "LIMIT 5000" in batch_function
+    assert "ORDER BY l.created_at, l.id" in batch_function
+    assert "FOR UPDATE OF l SKIP LOCKED" in batch_function
+    assert "GET DIAGNOSTICS v_rows_deleted = ROW_COUNT" in batch_function
+    assert "GRANT EXECUTE ON FUNCTION public.purge_expired_email_filter_log_batch() TO postgres" in batch_function
+    assert "'tresolv-email-filter-log-retention'" in sql
+    assert "'*/15 * * * *'" in sql
+    assert "'SELECT public.purge_expired_email_filter_log_batch();'" in sql
+
+
+def test_action_audit_metadata_is_preserved_but_customer_payloads_are_scrubbed():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    # The user approved preserving minimal operational/financial action history.
+    # Customer and order content fields must be nulled, while action type/status
+    # and event timestamps are intentionally left intact.
+    for scrubbed in (
+        "customer_email = ''",
+        "customer_name = NULL",
+        "order_id = NULL",
+        "original_message = NULL",
+        "ai_reasoning = NULL",
+        "execution_result = NULL",
+        "error_message = NULL",
+        "result = NULL",
+        "error_detail = NULL",
+        "user_email = NULL",
+        "ip_address = NULL",
+    ):
+        assert scrubbed in sql
+    for retained in ("action_type", "status", "created_at", "executed_at"):
+        assert retained not in sql.split("SET ", 1)[1].split("WHERE ticket_id", 1)[0]
