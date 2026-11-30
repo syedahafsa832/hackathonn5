@@ -114,5 +114,12 @@ def test_action_audit_metadata_is_preserved_but_customer_payloads_are_scrubbed()
         "ip_address = NULL",
     ):
         assert scrubbed in sql
-    for retained in ("action_type", "status", "created_at", "executed_at"):
-        assert retained not in sql.split("SET ", 1)[1].split("WHERE ticket_id", 1)[0]
+    actions_update = sql.split("UPDATE public.actions", 1)[1].split(
+        "WHERE ticket_id = ANY(v_ticket_ids)", 1
+    )[0]
+    financial_audit_update = sql.split("UPDATE public.financial_action_audit_log", 1)[1].split(
+        "WHERE ticket_id = ANY(v_ticket_ids)", 1
+    )[0]
+    for retained in ("action_type =", "status =", "created_at =", "executed_at ="):
+        assert retained not in actions_update
+        assert retained not in financial_audit_update
