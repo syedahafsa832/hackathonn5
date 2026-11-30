@@ -133,6 +133,6 @@ def test_filter_log_cleanup_function_uses_complete_dollar_quoting():
         "-- This maintenance function is callable only by the cron owner.",
         1,
     )[0]
-    assert "\\nAS $$\\n" in function_block
-    assert "\\n$$;\\n" in function_block
-    assert "\\nAS $\\n" not in function_block
+    assert "\nAS $$\n" in function_block
+    assert "\n$$;\n" in function_block
+    assert "\nAS $\n" not in function_block
