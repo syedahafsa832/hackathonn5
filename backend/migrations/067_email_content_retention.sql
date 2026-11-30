@@ -48,12 +48,53 @@ CREATE INDEX IF NOT EXISTS idx_email_tickets_retention_candidate
     WHERE channel = 'email'
       AND lower(COALESCE(status, '')) IN ('resolved', 'auto_resolved', 'closed');
 
--- The existing filter-log index leads with brand_id, so add a date-first
--- index for the bounded retention DELETE across all brands. Quarantine is
--- small and already has status/created_at indexes.
-CREATE INDEX IF NOT EXISTS idx_email_filter_log_created_at
-    ON public.email_filter_log (created_at);
+-- A date-first composite index supports the bounded filter-log cleanup.
+-- Each scheduled execution deletes at most 5,000 rows.
+CREATE INDEX IF NOT EXISTS idx_email_filter_log_created_at_id
+    ON public.email_filter_log (created_at, id);
 
+
+-- Filter logs contain sender addresses, thread identifiers, and Gmail
+-- identifiers. Keep each execution bounded; the frequent schedule drains
+-- historical backlog gradually without one large DELETE transaction.
+CREATE OR REPLACE FUNCTION public.purge_expired_email_filter_log_batch()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $
+DECLARE
+    v_rows_deleted integer := 0;
+BEGIN
+    WITH expired AS (
+        SELECT l.id
+        FROM public.email_filter_log AS l
+        LEFT JOIN public.system_settings AS settings
+          ON settings.store_id = l.brand_id
+        WHERE l.created_at < now() - make_interval(
+            days => LEAST(
+                GREATEST(COALESCE(settings.data_retention_days, 90), 1),
+                90
+            )
+        )
+        ORDER BY l.created_at, l.id
+        LIMIT 5000
+        FOR UPDATE OF l SKIP LOCKED
+    )
+    DELETE FROM public.email_filter_log AS l
+    USING expired
+    WHERE l.id = expired.id;
+
+    GET DIAGNOSTICS v_rows_deleted = ROW_COUNT;
+    RETURN v_rows_deleted;
+END;
+$;
+
+-- This maintenance function is callable only by the cron owner.
+REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM anon;
+REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM authenticated;
+REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM service_role;
+GRANT EXECUTE ON FUNCTION public.purge_expired_email_filter_log_batch() TO postgres;
 
 CREATE OR REPLACE FUNCTION public.purge_expired_email_support_content()
 RETURNS jsonb
@@ -69,7 +110,6 @@ DECLARE
     v_automation_rows_deleted integer := 0;
     v_financial_audit_rows_scrubbed integer := 0;
     v_chat_feedback_rows_scrubbed integer := 0;
-    v_filter_rows_deleted integer := 0;
     v_quarantine_rows_deleted integer := 0;
 BEGIN
     -- Limit each run to 500 tickets and lock candidates so parallel runs do
@@ -257,28 +297,8 @@ BEGIN
         GET DIAGNOSTICS v_tickets_deleted = ROW_COUNT;
     END IF;
 
-    -- Filter/quarantine logs contain sender addresses, thread identifiers,
-    -- subjects or message previews. Apply the same per-brand 90-day maximum.
-    DELETE FROM public.email_filter_log AS l
-    WHERE l.created_at < now() - make_interval(
-        days => LEAST(
-            GREATEST(
-                COALESCE(
-                    (
-                        SELECT settings.data_retention_days
-                        FROM public.system_settings AS settings
-                        WHERE settings.store_id = l.brand_id
-                        LIMIT 1
-                    ),
-                    90
-                ),
-                1
-            ),
-            90
-        )
-    );
-    GET DIAGNOSTICS v_filter_rows_deleted = ROW_COUNT;
-
+    -- Quarantine rows are few and are deleted below using the same per-brand
+    -- retention cap. Filter-log rows are handled by a separate bounded job.
     DELETE FROM public.email_quarantine AS q
     -- Pending means a merchant still needs to review this case. Retention
     -- expiry is not permission to discard an unresolved human-review item.
@@ -313,7 +333,6 @@ BEGIN
         'chat_feedback_rows_scrubbed', v_chat_feedback_rows_scrubbed,
         'pending_automation_rows_deleted', v_automation_rows_deleted,
         'financial_audit_rows_scrubbed', v_financial_audit_rows_scrubbed,
-        'email_filter_logs_deleted', v_filter_rows_deleted,
         'email_quarantine_rows_deleted', v_quarantine_rows_deleted
     );
 END;
@@ -346,6 +365,31 @@ BEGIN
         'tresolv-email-content-retention',
         '0 3 * * *',
         'SELECT public.purge_expired_email_support_content();'
+    );
+END;
+$$;
+
+-- Drain expired filter-log history in small independent transactions. At
+-- 5,000 rows per run, a large backlog is cleaned gradually without a giant
+-- daily transaction. The function returns immediately when there is no work.
+DO $$
+DECLARE
+    v_existing_job_id bigint;
+BEGIN
+    SELECT jobid
+    INTO v_existing_job_id
+    FROM cron.job
+    WHERE jobname = 'tresolv-email-filter-log-retention'
+    LIMIT 1;
+
+    IF v_existing_job_id IS NOT NULL THEN
+        PERFORM cron.unschedule(v_existing_job_id);
+    END IF;
+
+    PERFORM cron.schedule(
+        'tresolv-email-filter-log-retention',
+        '*/15 * * * *',
+        'SELECT public.purge_expired_email_filter_log_batch();'
     );
 END;
 $$;
