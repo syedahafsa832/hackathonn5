@@ -46,3 +46,14 @@ def test_backend_images_do_not_package_the_legacy_global_gmail_reader():
     for dockerfile in (repository_root / "Dockerfile", repository_root / "backend" / "Dockerfile"):
         assert dockerfile.exists()
         assert "COPY production /app/production" not in dockerfile.read_text(encoding="utf-8")
+
+def test_legacy_gmail_modify_oauth_router_is_not_registered_or_packaged():
+    from pathlib import Path
+
+    backend_root = Path(__file__).resolve().parents[1]
+    main_source = (backend_root / "main.py").read_text(encoding="utf-8")
+    assert "src.api.routes.auth" not in main_source
+    assert "register_router(auth_router)" not in main_source
+    # The retired route requested gmail.modify and wrote a global GMAIL_TOKEN.
+    # Delete the module so it cannot be imported and mounted accidentally later.
+    assert not (backend_root / "src" / "api" / "routes" / "auth.py").exists()
