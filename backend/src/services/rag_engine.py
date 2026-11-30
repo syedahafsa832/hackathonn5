@@ -41,7 +41,7 @@ class RAGEngine:
         """
         try:
             if not self._tenant_has_kb_docs(tenant_id):
-                logger.info(f"[RAG] Tenant {tenant_id} has no knowledge base documents — skipping embedding call")
+                logger.info("[RAG] No knowledge base documents found for tenant; identifier omitted.")
                 return ""
 
             # Generate embedding for query
@@ -58,7 +58,7 @@ class RAGEngine:
             })
 
             if not results:
-                logger.info(f"[RAG] No matching context for tenant {tenant_id}")
+                logger.info("[RAG] No matching knowledge-base context found; tenant identifier omitted.")
                 return ""
 
             # Format context
@@ -67,13 +67,13 @@ class RAGEngine:
                 source = res.get("source_name", "Knowledge Base")
                 content = res.get("content", "")
                 similarity = res.get("similarity", 0)
-                logger.info(f"[RAG] Found match: {source} (similarity: {similarity:.2f})")
+                logger.info(f"[RAG] Found knowledge-base match (similarity: {similarity:.2f}); source name omitted from logs.")
                 context_parts.append(f"[{source}]: {content}")
 
             return "\n\n".join(context_parts)
 
         except Exception as e:
-            logger.error(f"[RAG] Tenant context error: {e}")
+            logger.error(f"[RAG] Tenant context failed; error_type={type(e).__name__}")
             return ""
 
     async def get_relevant_context(self, query: str, filters: Optional[Dict[str, Any]] = None, tenant_id: Optional[str] = None) -> str:
@@ -98,7 +98,7 @@ class RAGEngine:
             return await self.get_tenant_context(query, tenant_id)
 
         except Exception as e:
-            logger.error(f"RAG Retrieval Error: {e}")
+            logger.error(f"RAG retrieval failed; error_type={type(e).__name__}")
             return ""
 
     def _tenant_has_kb_docs(self, tenant_id: str) -> bool:
@@ -115,7 +115,7 @@ class RAGEngine:
             })
             has_docs = bool(rows)
         except Exception as e:
-            logger.warning(f"[RAG] KB doc count check failed for tenant {tenant_id}: {e} — assuming docs exist")
+            logger.warning(f"[RAG] KB doc count check failed; error_type={type(e).__name__} — assuming docs exist")
             has_docs = True  # fail open so RAG isn't silently disabled on a transient error
         _kb_doc_cache[tenant_id] = (has_docs, now)
         return has_docs

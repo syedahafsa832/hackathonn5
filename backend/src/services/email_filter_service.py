@@ -145,7 +145,7 @@ class EmailFilterService:
                 if r.get("loop_protection_enabled") is not None:
                     defaults["loop_protection_enabled"] = r["loop_protection_enabled"]
         except Exception as e:
-            logger.warning(f"[Filter] Could not load settings for brand {brand_id}: {e}")
+            logger.warning(f"[Filter] Could not load settings for brand {brand_id}; error_type={type(e).__name__}")
         return defaults
 
     # ── Filter layers (private) ───────────────────────────────────────────────
@@ -350,7 +350,7 @@ class EmailFilterService:
             return ALLOWED_RESULT
 
         except Exception as e:
-            logger.warning(f"[Filter] evaluate() exception for brand {brand_id} sender={email.get('sender_email', '?')}: {e}")
+            logger.warning(f"[Filter] evaluate() exception for brand {brand_id}; sender and error detail omitted; error_type={type(e).__name__}")
             return ALLOWED_RESULT  # Never block a real customer on filter error
 
     def check_loop_risk(self, ticket: dict, settings: dict) -> bool:
@@ -415,7 +415,7 @@ class EmailFilterService:
                 "sender_type":   result.sender_type,
             })
         except Exception as e:
-            logger.warning(f"[Filter] log_decision insert failed (non-blocking): {e}")
+            logger.warning(f"[Filter] log_decision insert failed (non-blocking); error_type={type(e).__name__}")
 
 
 email_filter_service = EmailFilterService()

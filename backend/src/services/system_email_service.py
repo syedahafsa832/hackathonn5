@@ -83,12 +83,13 @@ def _send(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
             timeout=15,
         )
         if resp.status_code >= 400:
-            logger.error(f"[SystemEmail] Delivery failed for '{subject}' to {to_email} (HTTP {resp.status_code})")
+            status_code = resp.status_code
+            logger.error(f"[SystemEmail] Delivery failed; status_code={status_code}; recipient and subject omitted.")
             return False
-        logger.info(f"[SystemEmail] Sent '{subject}' to {to_email}")
+        logger.info("[SystemEmail] Transactional email sent; recipient and subject omitted from logs.")
         return True
     except Exception as e:
-        logger.error(f"[SystemEmail] Delivery failed for '{subject}' to {to_email} ({type(e).__name__})")
+        logger.error(f"[SystemEmail] Transactional email delivery failed; error_type={type(e).__name__}; recipient and subject omitted.")
         return False
 
 

@@ -72,12 +72,13 @@ def supabase_select(table: str, params: dict = None) -> list:
     """SELECT from a Supabase table. params are query params like {'status': 'eq.open', 'order': 'created_at.desc'}"""
     try:
         resp = _session.get(_rest_url(table), headers=_headers(), params=params or {})
-        if resp.status_code >= 400:
-            logger.error(f"Supabase Select Error: {resp.status_code} for {table} with params {params}. Body: {resp.text[:500]}")
+        status_code = resp.status_code
+        if status_code >= 400:
+            logger.error(f"Supabase SELECT failed; table={table}; status_code={status_code}; query/body omitted.")
             resp.raise_for_status()
         return resp.json()
     except Exception as e:
-        logger.error(f"Supabase Select Error: {e}")
+        logger.error(f"Supabase SELECT failed; error_type={type(e).__name__}")
         return []
 
 def supabase_insert(table: str, data: dict) -> dict:
@@ -87,13 +88,13 @@ def supabase_insert(table: str, data: dict) -> dict:
         if resp.status_code >= 400:
             # 409 Conflict (duplicate key) is a handled race condition — log at WARNING
             level = logger.warning if resp.status_code == 409 else logger.error
-            level(f"Supabase Insert Error Body: {resp.text}")
+            level(f"Supabase INSERT failed; table={table}; status_code={resp.status_code}; response body omitted.")
         resp.raise_for_status()
         result = resp.json()
         return result[0] if isinstance(result, list) else result
     except Exception as e:
         if "409" not in str(e):
-            logger.error(f"Supabase Insert Error: {e}")
+            logger.error(f"Supabase INSERT failed; error_type={type(e).__name__}")
         raise e
 
 def supabase_update(table: str, match: dict, data: dict) -> dict:
@@ -102,7 +103,7 @@ def supabase_update(table: str, match: dict, data: dict) -> dict:
         resp = _session.patch(_rest_url(table), headers=_headers(), params=match, json=data)
         if resp.status_code >= 400:
             level = logger.warning if resp.status_code == 409 else logger.error
-            level(f"Supabase Update Error: {resp.status_code} for {table} with match {match}. Body: {resp.text[:300]}")
+            level(f"Supabase UPDATE failed; table={table}; status_code={resp.status_code}; filters/body omitted.")
         resp.raise_for_status()
         result = resp.json()
         if isinstance(result, list):
@@ -110,7 +111,7 @@ def supabase_update(table: str, match: dict, data: dict) -> dict:
         return result
     except Exception as e:
         if "409" not in str(e):
-            logger.error(f"Supabase Update Error: {e}")
+            logger.error(f"Supabase UPDATE failed; error_type={type(e).__name__}")
         raise e
 
 def supabase_rpc(function: str, data: dict) -> Any:
@@ -120,7 +121,7 @@ def supabase_rpc(function: str, data: dict) -> Any:
         resp.raise_for_status()
         return resp.json()
     except Exception as e:
-        logger.error(f"Supabase RPC Error [{function}]: {e}")
+        logger.error(f"Supabase RPC failed; function={function}; error_type={type(e).__name__}")
         return None
 
 
@@ -131,7 +132,7 @@ def supabase_delete(table: str, match: dict) -> bool:
         resp.raise_for_status()
         return True
     except Exception as e:
-        logger.error(f"Supabase Delete Error: {e}")
+        logger.error(f"Supabase DELETE failed; table={table}; error_type={type(e).__name__}")
         return False
 
 # --- Settings Helpers ---
@@ -142,7 +143,7 @@ def supabase_get_setting(key: str) -> Optional[dict]:
         results = supabase_select("settings", {"key": f"eq.{key}"})
         return results[0]["value"] if results else None
     except Exception as e:
-        logger.error(f"Error fetching setting {key}: {e}")
+        logger.error(f"Supabase setting read failed; key={key}; error_type={type(e).__name__}")
         return None
 
 def supabase_set_setting(key: str, value: dict):
@@ -158,7 +159,7 @@ def supabase_set_setting(key: str, value: dict):
             supabase_insert("settings", data)
         logger.info(f"✓ Setting {key} saved to Supabase.")
     except Exception as e:
-        logger.error(f"Error saving setting {key}: {e}")
+        logger.error(f"Supabase setting write failed; key={key}; error_type={type(e).__name__}")
 
 # Keep backward compat
 supabase = None

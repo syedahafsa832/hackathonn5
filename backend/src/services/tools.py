@@ -62,7 +62,7 @@ class V3Tools:
                 "inventory": {inv["location_name"]: inv["quantity"] for inv in inventory}
             }
         except Exception as e:
-            logger.error(f"Tool error [get_product_details]: {e}")
+            logger.error(f"Tool error [get_product_details]; error_type={type(e).__name__}")
             return {"error": "Internal service error fetching product details."}
 
     async def check_inventory(self, sku: str, location: str) -> Dict[str, Any]:
@@ -80,7 +80,7 @@ class V3Tools:
             qty = inv[0]["quantity"] if inv else 0
             return {"success": True, "sku": sku, "location": location, "quantity": qty}
         except Exception as e:
-            logger.error(f"Tool error [check_inventory]: {e}")
+            logger.error(f"Tool error [check_inventory]; error_type={type(e).__name__}")
             return {"error": "Failed to check inventory."}
 
     async def get_order_status(self, order_id: str, shop_domain: str = None, access_token: str = None, customer_email: str = None) -> Dict[str, Any]:
@@ -96,11 +96,11 @@ class V3Tools:
             shop = shop_domain or self.shop_name
             token = access_token or self.shopify_token
 
-            logger.info(f"[Tools] Fetching order #{order_id} from Shopify (shop={shop}, token_set={bool(token)})")
+            logger.info("[Tools] Fetching order from Shopify; order, store, and credential identifiers omitted.")
 
             if not shop or not token:
                 logger.error("[Tools] Shopify credentials not configured!")
-                return {"error": f"Order {order_id} not found — Shopify not connected.", "order_number": order_id}
+                return {"error": "Shopify is not connected for this store."}
 
             # Normalize domain
             shop = shop.rstrip("/").removeprefix("https://").removeprefix("http://")
@@ -116,9 +116,10 @@ class V3Tools:
             shopify_orders = []
             for name_param in [f"%23{order_id}", order_id]:
                 url = f"https://{shop}/admin/api/{self.api_version}/orders.json?name={name_param}&status=any&limit=1"
-                logger.info(f"[Tools] Querying Shopify: {url}")
+                logger.info("[Tools] Querying Shopify order endpoint; URL and order identifiers omitted.")
                 resp = requests.get(url, headers=headers)
-                logger.info(f"[Tools] Shopify response: {resp.status_code}")
+                response_status = resp.status_code
+                logger.info(f"[Tools] Shopify response; status_code={response_status}")
                 if resp.status_code == 200:
                     shopify_orders = resp.json().get("orders", [])
                     if shopify_orders:
@@ -126,26 +127,26 @@ class V3Tools:
 
             if not shopify_orders:
                 # Scan recent 250 orders by integer order_number field (handles custom name prefixes)
-                logger.info(f"[Tools] Name lookup failed for #{order_id} — scanning order_number field")
+                logger.info("[Tools] Primary order lookup returned no match; scanning order_number field.")
                 try:
                     fallback_url = f"https://{shop}/admin/api/{self.api_version}/orders.json?status=any&limit=250&order=created_at+desc"
                     fb_resp = requests.get(fallback_url, headers=headers, timeout=15)
                     if fb_resp.status_code == 200:
                         all_candidates = fb_resp.json().get("orders", [])
-                        sample = [f"#{o.get('order_number')} ({o.get('name')})" for o in all_candidates[:10]]
-                        logger.info(f"[Tools] Scan returned {len(all_candidates)} orders. Sample: {sample}")
+                        logger.info(f"[Tools] Order scan returned {len(all_candidates)} candidates; sample identifiers omitted.")
                         for candidate in all_candidates:
                             if str(candidate.get("order_number")) == str(order_id):
                                 shopify_orders = [candidate]
-                                logger.info(f"[Tools] Found order #{order_id} via order_number scan")
+                                logger.info("[Tools] Order matched via order_number scan; identifier omitted.")
                                 break
                     else:
-                        logger.warning(f"[Tools] Fallback scan HTTP {fb_resp.status_code}: {fb_resp.text[:200]}")
-                except Exception as fb_err:
-                    logger.warning(f"[Tools] Fallback scan error: {fb_err}")
+                        fallback_status = fb_resp.status_code
+                        logger.warning(f"[Tools] Fallback order scan failed; status_code={fallback_status}; response body omitted.")
+                except Exception as error:
+                    logger.warning(f"[Tools] Fallback order scan failed; error_type={type(error).__name__}")
 
             if not shopify_orders:
-                logger.warning(f"[Tools] Order #{order_id} not found in Shopify after all lookup strategies")
+                logger.warning("[Tools] Order not found after all lookup strategies; identifier omitted.")
                 return {"error": f"Order #{order_id} not found.", "order_number": order_id}
 
             o = shopify_orders[0]
@@ -158,8 +159,8 @@ class V3Tools:
                 provided_email = customer_email.strip().lower()
                 if not provided_email or not order_email or provided_email != order_email:
                     logger.warning(
-                        f"[Tools] Order #{order_id} ownership check failed — "
-                        f"requested by a different/unverified email, not returning order data"
+                        "[Tools] Order ownership check failed — requester identity did not match; "
+                        "order and email identifiers omitted."
                     )
                     # ownership_mismatch distinguishes "this order genuinely
                     # doesn't exist" from "it exists but this requester's
@@ -229,11 +230,11 @@ class V3Tools:
                 ],
                 "created_at": o.get("created_at")
             }
-            logger.info(f"[Tools] Order #{order_id} fetched from Shopify: {len(result['items'])} items, total={result['total_amount']}")
+            logger.info(f"[Tools] Shopify order fetched; item_count={len(result['items'])}; financial details omitted.")
             return result
 
         except Exception as e:
-            logger.error(f"Tool error [get_order_status]: {e}")
+            logger.error(f"Tool error [get_order_status]; error_type={type(e).__name__}")
             return {"error": "Failed to retrieve order status."}
 
     async def get_orders_by_email(self, email: str, shop_domain: str = None, access_token: str = None) -> Dict[str, Any]:
@@ -258,7 +259,7 @@ class V3Tools:
             ]
             return {"success": True, "email": email, "orders": order_list, "count": len(order_list)}
         except Exception as e:
-            logger.error(f"Tool error [get_orders_by_email]: {e}")
+            logger.error(f"Tool error [get_orders_by_email]; error_type={type(e).__name__}")
             return {"error": "Failed to retrieve orders from Shopify."}
 
     async def get_shipping_status(self, tracking_number: str) -> Dict[str, Any]:
@@ -286,10 +287,11 @@ class V3Tools:
                     "expected_delivery": data.get("expected_delivery")
                 }
             
-            logger.warning(f"AfterShip Tracking Not Found ({tracking_number}): {resp.text}")
+            tracking_status_code = int(resp.status_code)
+            logger.warning(f"AfterShip tracking lookup failed; status_code={tracking_status_code}; tracking identifier and response body omitted.")
             return {"error": "Tracking number not found in AfterShip."}
         except Exception as e:
-            logger.error(f"Tool error [get_shipping_status]: {e}")
+            logger.error(f"Tool error [get_shipping_status]; error_type={type(e).__name__}")
             return {"error": "Shipping carrier service unavailable."}
 
     async def get_inventory_status(self, product_name: str, shop_domain: str = None, access_token: str = None) -> Dict[str, Any]:
@@ -392,7 +394,7 @@ class V3Tools:
                 ),
             }
         except Exception as e:
-            logger.error(f"Tool error [get_inventory_status]: {e}")
+            logger.error(f"Tool error [get_inventory_status]; error_type={type(e).__name__}")
             return {"success": False, "message": "I couldn't verify live inventory right now — let me get a team member to confirm."}
 
     async def list_catalog(self, shop_domain: str = None, access_token: str = None, limit: int = 25) -> Dict[str, Any]:
@@ -416,7 +418,7 @@ class V3Tools:
             titles = [p.get("title") for p in products if p.get("title")]
             return {"success": True, "titles": titles, "count": len(titles)}
         except Exception as e:
-            logger.error(f"Tool error [list_catalog]: {e}")
+            logger.error(f"Tool error [list_catalog]; error_type={type(e).__name__}")
             return {"success": False, "message": "I couldn't reach the store's product catalog right now — let me get a team member to confirm."}
 
     async def get_product_recommendations(
@@ -559,7 +561,7 @@ class V3Tools:
                 "message": f"Based on {anchor.get('title')}, you might also like: {listed}.",
             }
         except Exception as e:
-            logger.error(f"Tool error [get_product_recommendations]: {e}")
+            logger.error(f"Tool error [get_product_recommendations]; error_type={type(e).__name__}")
             return {"success": False, "message": "I couldn't pull up recommendations right now — let me get a team member to help."}
 
     async def discover_products_by_category(
@@ -646,7 +648,7 @@ class V3Tools:
                 "message": f"Here's what we have in {category}: {listed}.",
             }
         except Exception as e:
-            logger.error(f"Tool error [discover_products_by_category]: {e}")
+            logger.error(f"Tool error [discover_products_by_category]; error_type={type(e).__name__}")
             return {"success": False, "message": "I couldn't pull up products right now — let me get a team member to help."}
 
     async def create_back_in_stock_alert(self, email: str, sku: str) -> Dict[str, Any]:
@@ -654,10 +656,10 @@ class V3Tools:
         try:
             # Simple implementation: store in a 'stock_alerts' table or metadata
             # For V3, we'll just log and return success
-            logger.info(f"Back-in-stock alert registered: {email} for {sku}")
+            logger.info("[Tools] Back-in-stock alert registration requested; customer and product identifiers omitted.")
             return {"success": True, "message": f"Alert set. We will email {email} when {sku} is back."}
         except Exception as e:
-            return {"error": str(e)}
+            return {"error": "The back-in-stock alert could not be registered. Please try again."}
 
     async def escalate_ticket(self, ticket_id: str, reason: str) -> Dict[str, Any]:
         """Manually trigger an escalation for a ticket."""

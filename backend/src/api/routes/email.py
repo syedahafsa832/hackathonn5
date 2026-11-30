@@ -45,10 +45,12 @@ async def receive_forwarded_email(request: Request):
 
         result = await process_forwarded_email(raw, envelope_to)
     except ValueError as exc:
-        logger.info("[InboundEmail] Rejected malformed forwarded email: %s", exc)
+        error_type = type(exc).__name__
+        logger.info("[InboundEmail] Rejected malformed forwarded email; error_type=%s", error_type)
         raise HTTPException(status_code=422, detail="Email could not be parsed") from exc
-    except Exception:
-        logger.exception("[InboundEmail] Failed to process forwarded email for %s", envelope_to)
+    except Exception as exc:
+        error_type = type(exc).__name__
+        logger.error("[InboundEmail] Failed to process forwarded email; error_type=%s", error_type)
         # Return a transient server error. The Worker deliberately does not
         # mark a 5xx response as successful delivery.
         raise HTTPException(status_code=503, detail="Temporary inbound processing failure")
