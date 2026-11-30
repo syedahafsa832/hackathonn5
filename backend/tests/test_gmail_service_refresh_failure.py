@@ -34,23 +34,12 @@ def test_legacy_inbox_token_is_never_loaded_for_polling():
     mock_build.assert_not_called()
 
 
-def test_legacy_inbox_poller_returns_no_connected_brands():
+def test_brand_gmail_service_exposes_no_inbox_read_or_modify_methods():
     service = BrandGmailService()
-    assert service.get_connected_brands() == []
-
-
-def test_legacy_inbox_fetch_never_calls_gmail_api():
-    service = BrandGmailService()
-    brand = {
-        "id": "brand-legacy",
-        "email_ingestion_mode": "gmail_polling",
-        "gmail_token": "old-token",
-    }
-    with patch("src.services.brand_gmail_service.build") as mock_build:
-        emails = service._get_new_emails_sync(brand)
-
-    assert emails == []
-    mock_build.assert_not_called()
+    assert not hasattr(service, "get_new_emails")
+    assert not hasattr(service, "_get_new_emails_sync")
+    assert not hasattr(service, "get_connected_brands")
+    assert not hasattr(service, "_decode_body")
 
 
 def test_send_only_refresh_writes_only_send_token_column():
