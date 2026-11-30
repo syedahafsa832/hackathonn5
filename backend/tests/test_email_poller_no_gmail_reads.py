@@ -6,16 +6,21 @@ from unittest.mock import AsyncMock, patch
 from src.channels.email_poller import EmailPoller
 
 
-def test_poller_does_not_use_global_gmail_inbox_when_no_brands_connected():
+def test_background_email_poller_never_queries_gmail_or_connected_brands():
     poller = EmailPoller()
     with patch(
-        "src.services.brand_gmail_service.brand_gmail_service.get_connected_brands",
-        return_value=[],
-    ), patch.object(poller, "_poll_global_inbox", new=AsyncMock()) as global_poll:
+        "src.services.brand_gmail_service.brand_gmail_service"
+    ) as gmail_service, patch.object(
+        poller, "_poll_global_inbox", new=AsyncMock()
+    ) as global_poll:
         result = asyncio.run(poller._poll_all_inboxes())
 
     assert result == 0
+    gmail_service.get_connected_brands.assert_not_called()
+    gmail_service.get_new_emails.assert_not_called()
     global_poll.assert_not_awaited()
+    assert not hasattr(poller, "_poll_brand_inbox")
+    assert not hasattr(poller, "_get_required_interval")
 
 
 
@@ -57,3 +62,23 @@ def test_legacy_gmail_modify_oauth_router_is_not_registered_or_packaged():
     # The retired route requested gmail.modify and wrote a global GMAIL_TOKEN.
     # Delete the module so it cannot be imported and mounted accidentally later.
     assert not (backend_root / "src" / "api" / "routes" / "auth.py").exists()
+
+def test_send_only_service_has_no_gmail_inbox_read_or_modify_api_calls():
+    from pathlib import Path
+    from src.services.brand_gmail_service import BrandGmailService
+
+    service_source = inspect.getsource(BrandGmailService)
+    assert "get_new_emails" not in service_source
+    assert "_get_new_emails_sync" not in service_source
+    assert "_decode_body" not in service_source
+    assert "batchModify" not in service_source
+    assert ".users().messages().list(" not in service_source
+    assert ".users().messages().get(" not in service_source
+    assert ".users().messages().modify(" not in service_source
+
+    service_path = Path(__file__).resolve().parents[1] / "src" / "services" / "brand_gmail_service.py"
+    module_source = service_path.read_text(encoding="utf-8")
+    assert "batchModify" not in module_source
+    assert ".users().messages().list(" not in module_source
+    assert ".users().messages().get(" not in module_source
+    assert ".users().messages().modify(" not in module_source
