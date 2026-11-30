@@ -123,3 +123,16 @@ def test_action_audit_metadata_is_preserved_but_customer_payloads_are_scrubbed()
     for retained in ("action_type =", "status =", "created_at =", "executed_at ="):
         assert retained not in actions_update
         assert retained not in financial_audit_update
+
+def test_filter_log_cleanup_function_uses_complete_dollar_quoting():
+    sql = MIGRATION.read_text(encoding="utf-8")
+    function_block = sql.split(
+        "CREATE OR REPLACE FUNCTION public.purge_expired_email_filter_log_batch()",
+        1,
+    )[1].split(
+        "-- This maintenance function is callable only by the cron owner.",
+        1,
+    )[0]
+    assert "\\nAS $$\\n" in function_block
+    assert "\\n$$;\\n" in function_block
+    assert "\\nAS $\\n" not in function_block
