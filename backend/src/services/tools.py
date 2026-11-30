@@ -142,8 +142,8 @@ class V3Tools:
                     else:
                         fallback_status = fb_resp.status_code
                         logger.warning(f"[Tools] Fallback order scan failed; status_code={fallback_status}; response body omitted.")
-                except Exception as fb_err:
-                    logger.warning(f"[Tools] Fallback order scan failed; error_type={type(fb_err).__name__}")
+                except Exception as error:
+                    logger.warning(f"[Tools] Fallback order scan failed; error_type={type(error).__name__}")
 
             if not shopify_orders:
                 logger.warning("[Tools] Order not found after all lookup strategies; identifier omitted.")
@@ -287,7 +287,8 @@ class V3Tools:
                     "expected_delivery": data.get("expected_delivery")
                 }
             
-            logger.warning(f"AfterShip tracking lookup failed; status_code={resp.status_code}; tracking identifier and response body omitted.")
+            tracking_status_code = int(resp.status_code)
+            logger.warning(f"AfterShip tracking lookup failed; status_code={tracking_status_code}; tracking identifier and response body omitted.")
             return {"error": "Tracking number not found in AfterShip."}
         except Exception as e:
             logger.error(f"Tool error [get_shipping_status]; error_type={type(e).__name__}")
