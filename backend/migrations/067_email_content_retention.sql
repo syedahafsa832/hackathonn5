@@ -61,7 +61,7 @@ CREATE OR REPLACE FUNCTION public.purge_expired_email_filter_log_batch()
 RETURNS integer
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp
-AS $
+AS $$
 DECLARE
     v_rows_deleted integer := 0;
 BEGIN
@@ -87,7 +87,7 @@ BEGIN
     GET DIAGNOSTICS v_rows_deleted = ROW_COUNT;
     RETURN v_rows_deleted;
 END;
-$;
+$$;
 
 -- This maintenance function is callable only by the cron owner.
 REVOKE ALL ON FUNCTION public.purge_expired_email_filter_log_batch() FROM PUBLIC;
