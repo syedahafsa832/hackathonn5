@@ -6,7 +6,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import logging
 import time
 import uuid
-import traceback
 
 from src.services.admin_alert_service import notify_critical_error
 
@@ -19,14 +18,14 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         # Generate a unique request ID
         request_id = str(uuid.uuid4())
 
-        # Log request start
+        # Log a static route template, never a concrete URL path containing IDs.
+        route = request.scope.get("route")
+        route_template = getattr(route, "path", "(unmatched)") if route else "(unmatched)"
         start_time = time.time()
-        logger.info(f"[{request_id}] {request.method} {request.url.path}", extra={
+        logger.info(f"[{request_id}] {request.method} {route_template}", extra={
             'request_id': request_id,
             'method': request.method,
-            'path': request.url.path,
-            'client_host': request.client.host,
-            'client_port': request.client.port
+            'route_template': route_template
         })
 
         # Process the request
@@ -39,17 +38,13 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             # HTTPException carrying a 5xx - is.
             status_code = getattr(exc, "status_code", 500)
             if not (isinstance(exc, StarletteHTTPException) and status_code < 500):
-                tenant = getattr(request.state, "tenant", None)
                 notify_critical_error(
                     error_type=type(exc).__name__,
-                    error_message=str(exc),
-                    route=request.url.path,
+                    error_message=f"Unhandled request failure ({type(exc).__name__}).",
+                    route=route_template,
                     method=request.method,
                     status_code=status_code,
                     request_id=request_id,
-                    tenant_id=getattr(tenant, "tenant_id", None),
-                    user_email=getattr(tenant, "email", None),
-                    stack_trace=traceback.format_exc(),
                 )
             raise
 
@@ -63,25 +58,23 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         # original detail text; the except block above still gets the full
         # message/stack trace for a genuinely unhandled exception.
         if response.status_code >= 500:
-            tenant = getattr(request.state, "tenant", None)
             notify_critical_error(
                 error_type="HTTPError",
-                error_message=f"Handler returned HTTP {response.status_code} without raising",
-                route=request.url.path,
+                error_message=f"Handler returned HTTP {response.status_code} without raising.",
+                route=route_template,
                 method=request.method,
                 status_code=response.status_code,
                 request_id=request_id,
-                tenant_id=getattr(tenant, "tenant_id", None),
-                user_email=getattr(tenant, "email", None),
             )
 
-        # Calculate duration
+        # Calculate duration and extract only the scalar response status.
         duration = time.time() - start_time
+        status_code = response.status_code
 
-        # Log response
-        logger.info(f"[{request_id}] {response.status_code} - {duration:.2f}s", extra={
+        # Log response without retaining the response object or payload.
+        logger.info(f"[{request_id}] {status_code} - {duration:.2f}s", extra={
             'request_id': request_id,
-            'status_code': response.status_code,
+            'status_code': status_code,
             'duration': duration
         })
 

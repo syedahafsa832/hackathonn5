@@ -306,6 +306,42 @@ async def test_existing_behavior_unchanged_for_other_tenants_when_deepseek_confi
     mgr._clients["deepseek_emergency"].chat.completions.create.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_email_channel_can_explicitly_disable_deepseek_even_for_eligible_tenant():
+    mgr = _manager_with("primary", deepseek=True)
+    _failing(mgr._clients["primary"])
+    patches, _ = _patched(mgr, tenant_id=SLY_MODE_TENANT_ID)
+
+    with pytest.raises(AllProvidersFailedError):
+        await _run_with_patches(
+            patches,
+            mgr.create_chat_completion(
+                messages=[{"role": "user", "content": "forwarded support email"}],
+                tenant_id=SLY_MODE_TENANT_ID,
+                allow_deepseek_fallback=False,
+            ),
+        )
+
+    mgr._clients["deepseek_emergency"].chat.completions.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_email_channel_wrapper_disables_deepseek_fallback():
+    from src.agent.customer_success_agent import CustomerSuccessAgent
+
+    agent = CustomerSuccessAgent()
+    with patch.object(agent, "process_customer_query", new=AsyncMock(return_value={"ok": True})) as process:
+        result = await agent.generate_channel_appropriate_response(
+            query="Where is my order?",
+            customer_info={"channel": "email"},
+            channel="email",
+            tenant_id=SLY_MODE_TENANT_ID,
+        )
+
+    assert result == {"ok": True}
+    assert process.await_args.kwargs["allow_deepseek_fallback"] is False
+
+
 def test_deepseek_never_added_to_the_normal_provider_chain():
     """DeepSeek must never appear in self._providers regardless of env vars
     — it is structurally excluded from the chain every tenant shares."""
@@ -321,3 +357,60 @@ def test_deepseek_never_added_to_the_normal_provider_chain():
     labels = [p.label for p in providers]
     assert "deepseek_emergency" not in labels
     assert labels == ["primary"]
+
+
+# ─── 7. Email content can never use the DeepSeek emergency fallback ───────
+
+@pytest.mark.asyncio
+async def test_email_request_cannot_use_deepseek_even_for_eligible_tenant():
+    mgr = _manager_with("primary", deepseek=True)
+    _failing(mgr._clients["primary"])
+    patches, _ = _patched(mgr, tenant_id=SLY_MODE_TENANT_ID)
+
+    with pytest.raises(AllProvidersFailedError):
+        await _run_with_patches(
+            patches,
+            mgr.create_chat_completion(
+                messages=[{"role": "user", "content": "customer order email body"}],
+                tenant_id=SLY_MODE_TENANT_ID,
+                allow_deepseek_fallback=False,
+            ),
+        )
+
+    mgr._clients["deepseek_emergency"].chat.completions.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_customer_success_agent_disables_deepseek_for_email_channel():
+    from src.agent.customer_success_agent import CustomerSuccessAgent
+
+    agent = CustomerSuccessAgent()
+    fake_process = AsyncMock(return_value={"reply_body": "draft"})
+    with patch.object(agent, "process_customer_query", new=fake_process):
+        await agent.generate_channel_appropriate_response(
+            query="Where is my order?",
+            customer_info={"channel": "email"},
+            channel="email",
+            tenant_id=SLY_MODE_TENANT_ID,
+        )
+
+    fake_process.assert_awaited_once()
+    assert fake_process.await_args.kwargs["allow_deepseek_fallback"] is False
+
+
+@pytest.mark.asyncio
+async def test_customer_success_agent_keeps_chat_fallback_eligible():
+    from src.agent.customer_success_agent import CustomerSuccessAgent
+
+    agent = CustomerSuccessAgent()
+    fake_process = AsyncMock(return_value={"reply_body": "draft"})
+    with patch.object(agent, "process_customer_query", new=fake_process):
+        await agent.generate_channel_appropriate_response(
+            query="Can you help me?",
+            customer_info={"channel": "chat"},
+            channel="chat",
+            tenant_id=SLY_MODE_TENANT_ID,
+        )
+
+    fake_process.assert_awaited_once()
+    assert fake_process.await_args.kwargs["allow_deepseek_fallback"] is True

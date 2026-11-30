@@ -113,7 +113,7 @@ def decrypt_token(value: str) -> str:
             nonce, ciphertext = raw[:12], raw[12:]
             return AESGCM(_get_aes256_key()).decrypt(nonce, ciphertext, None).decode()
         except Exception as e:
-            logger.error(f"AES-256-GCM token decryption failed (check ENCRYPTION_SECRET matches what encrypted it): {e}")
+            logger.error(f"Shopify token decryption failed; error_type={type(e).__name__}")
             return value
     try:
         f = Fernet(_get_fernet_key())
@@ -187,7 +187,7 @@ class ShopifyClient:
 
         if resp.status_code == 404:
             raise ShopifyError(
-                f"Resource not found: {context}",
+                "The requested Shopify resource was not found.",
                 ShopifyErrorCode.ORDER_NOT_FOUND,
                 404
             )
@@ -231,7 +231,7 @@ class ShopifyClient:
                     422
                 )
             raise ShopifyError(
-                f"Invalid request: {error_message}",
+                "Shopify could not process this request. Please check the request details or reconnect the integration.",
                 ShopifyErrorCode.INVALID_REQUEST,
                 422
             )
@@ -252,7 +252,7 @@ class ShopifyClient:
 
         # Generic error
         raise ShopifyError(
-            f"Shopify API error: {error_message}",
+            "Shopify API request failed. Please try again or contact support.",
             ShopifyErrorCode.UNKNOWN_ERROR,
             resp.status_code
         )
@@ -309,7 +309,7 @@ class ShopifyClient:
         url = f"{self.base_url}/{endpoint}"
         max_retries = 3
 
-        logger.info(f"[Shopify] {method} {endpoint}")
+        logger.info(f"[Shopify] API request started; method={method}")
 
         try:
             if method == "GET":
@@ -347,9 +347,9 @@ class ShopifyClient:
             )
 
         except Exception as e:
-            logger.error(f"[Shopify] Request error: {e}")
+            logger.error(f"[Shopify] API request failed; error_type={type(e).__name__}")
             raise ShopifyError(
-                f"Unexpected error: {str(e)}",
+                "Shopify request failed unexpectedly. Please retry or contact support.",
                 ShopifyErrorCode.UNKNOWN_ERROR
             )
 
@@ -392,12 +392,12 @@ class ShopifyClient:
             result = await self._request("GET", "products/count.json")
             counts["products"] = result.get("data", {}).get("count")
         except Exception as e:
-            logger.warning(f"[Shopify] Could not fetch product count: {e}")
+            logger.warning(f"[Shopify] Could not fetch product count; error_type={type(e).__name__}")
         try:
             result = await self._request("GET", "orders/count.json", params={"status": "any"})
             counts["orders"] = result.get("data", {}).get("count")
         except Exception as e:
-            logger.warning(f"[Shopify] Could not fetch order count: {e}")
+            logger.warning(f"[Shopify] Could not fetch order count; error_type={type(e).__name__}")
         return counts
 
     @staticmethod
@@ -469,11 +469,10 @@ class ShopifyClient:
                     params={"status": "any", "limit": 250, "order": "created_at desc"}
                 )
                 all_orders = result.get("data", {}).get("orders", [])
-                sample = [f"#{o.get('order_number')} ({o.get('name')})" for o in all_orders[:10]]
-                logger.info(f"[Shopify] Order scan: {len(all_orders)} orders found. Sample: {sample}")
+                logger.info(f"[Shopify] Order scan completed; candidates={len(all_orders)}; sample identifiers omitted.")
                 for candidate in all_orders:
                     if str(candidate.get("order_number")) == order_identifier:
-                        logger.info(f"[Shopify] Found order #{order_identifier} via order_number scan")
+                        logger.info("[Shopify] Order matched via order_number scan; identifier omitted.")
                         return {"success": True, "order": candidate}
 
             raise ShopifyError(
@@ -484,8 +483,8 @@ class ShopifyClient:
         except ShopifyError:
             raise
         except Exception as e:
-            logger.error(f"[Shopify] Error fetching order: {e}")
-            raise ShopifyError(str(e), ShopifyErrorCode.UNKNOWN_ERROR)
+            logger.error(f"[Shopify] Order lookup failed; error_type={type(e).__name__}")
+            raise ShopifyError("Shopify order lookup failed. Please try again.", ShopifyErrorCode.UNKNOWN_ERROR)
 
     async def find_orders_by_email(self, email: str) -> Dict[str, Any]:
         """List a customer's real orders straight from Shopify. Returns every
@@ -502,8 +501,8 @@ class ShopifyClient:
         except ShopifyError:
             raise
         except Exception as e:
-            logger.error(f"[Shopify] Error listing orders by email: {e}")
-            raise ShopifyError(str(e), ShopifyErrorCode.UNKNOWN_ERROR)
+            logger.error(f"[Shopify] Email-based order lookup failed; error_type={type(e).__name__}")
+            raise ShopifyError("Shopify order lookup failed. Please try again.", ShopifyErrorCode.UNKNOWN_ERROR)
 
     # Every field any product-facing caller (title search, recommendations)
     # currently needs, fetched once. Adding a field here makes it available
@@ -577,8 +576,8 @@ class ShopifyClient:
         except ShopifyError:
             raise
         except Exception as e:
-            logger.error(f"[Shopify] Error searching products by title: {e}")
-            raise ShopifyError(str(e), ShopifyErrorCode.UNKNOWN_ERROR)
+            logger.error(f"[Shopify] Product title search failed; error_type={type(e).__name__}")
+            raise ShopifyError("Shopify product search failed. Please try again.", ShopifyErrorCode.UNKNOWN_ERROR)
 
     async def process_refund(
         self,
@@ -680,7 +679,7 @@ class ShopifyClient:
                         existing_txns = existing.get("transactions", [])
                         failed = [t for t in existing_txns if t.get("status") not in (None, "success")]
                         if existing_txns and not failed:
-                            logger.info(f"[Shopify] Refund already exists for idempotency_key={idempotency_key} on order {shopify_order_id} — replaying, not re-issuing")
+                            logger.info("[Shopify] Existing refund confirmed by Shopify; replaying result without another issue.")
                             return {
                                 "success": True,
                                 "refund_id": existing.get("id"),
@@ -718,7 +717,7 @@ class ShopifyClient:
             if not parent_transaction_id and txns:
                 parent_transaction_id = txns[0].get("id")
         except Exception as txn_err:
-            logger.warning(f"[Shopify] Could not fetch transactions for refund parent_id: {txn_err}")
+            logger.warning(f"[Shopify] Could not fetch refund parent transaction; error_type={type(txn_err).__name__}")
 
         # Build refund payload — no refund_line_items to avoid location requirement
         note = reason or "Refund processed via AI Support System"
@@ -1059,7 +1058,7 @@ class ShopifyClient:
             await self._request("POST", f"draft_orders/{draft_order_id}/send_invoice.json", {"draft_order_invoice": {}})
             invoice_sent = True
         except ShopifyError as e:
-            logger.warning(f"[Shopify] Exchange draft order {draft_order_id} created but invoice send failed: {e.message}")
+            logger.warning(f"[Shopify] Exchange invoice send failed; error_type={type(e).__name__}; draft order identifier omitted.")
 
         return {
             "success": True,
@@ -1120,7 +1119,7 @@ class ShopifyService:
 
             await asyncio.to_thread(supabase_update, "tenants", {"id": f"eq.{tenant_id}"}, update_data)
 
-            logger.info(f"[Shopify] Connected store {client.shop_domain} for tenant {tenant_id}")
+            logger.info("[Shopify] Store connection completed; merchant and tenant identifiers omitted.")
 
             return {
                 "success": True,
@@ -1137,10 +1136,10 @@ class ShopifyService:
                 "error_code": e.error_code
             }
         except Exception as e:
-            logger.error(f"[Shopify] Connect error: {e}")
+            logger.error(f"[Shopify] Store connection failed; error_type={type(e).__name__}")
             return {
                 "success": False,
-                "error": str(e)
+                "error": "Shopify connection could not be completed. Please retry or contact support."
             }
 
     async def disconnect_store(self, tenant_id: str) -> Dict[str, Any]:
@@ -1167,13 +1166,13 @@ class ShopifyService:
                         "updated_at": datetime.now(timezone.utc).isoformat()
                     })
             except Exception as brand_err:
-                logger.warning(f"[Shopify] Could not clear brands table during disconnect: {brand_err}")
+                logger.warning(f"[Shopify] Could not clear brand integration state during disconnect; error_type={type(brand_err).__name__}")
 
             return {"success": True, "message": "Shopify store disconnected"}
 
         except Exception as e:
-            logger.error(f"[Shopify] Disconnect error: {e}")
-            return {"success": False, "error": str(e)}
+            logger.error(f"[Shopify] Store disconnection failed; error_type={type(e).__name__}")
+            return {"success": False, "error": "Shopify disconnection failed. Please retry or contact support."}
 
     async def test_connection(self, tenant_id: str) -> Dict[str, Any]:
         """Test the Shopify connection for a tenant."""
@@ -1200,7 +1199,7 @@ class ShopifyService:
         except ShopifyError as e:
             return {"success": False, "error": e.message, "error_code": e.error_code}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": "Shopify connection check failed. Please retry or contact support."}
 
     async def get_client_for_tenant(self, tenant_id: str) -> ShopifyClient:
         """Get a configured Shopify client for a tenant.
@@ -1356,7 +1355,7 @@ async def fetch_shopify_order(brand: dict, order_identifier: str) -> Optional[Di
                                 shipment["latest_event_timestamp"] = info.get("latest_event_timestamp")
                                 shipment["estimated_delivery"] = info.get("expected_delivery")
                     except Exception as track_err:
-                        logger.warning(f"[fetch_shopify_order] Live tracking lookup failed for {tn} (non-blocking): {track_err}")
+                        logger.warning(f"[fetch_shopify_order] Live tracking lookup failed (non-blocking); error_type={type(track_err).__name__}")
                 shipments.append(shipment)
 
         customer = order.get("customer") or {}
@@ -1413,7 +1412,7 @@ async def fetch_shopify_order(brand: dict, order_identifier: str) -> Optional[Di
         _order_cache[cache_key] = (time.monotonic() + _ORDER_CACHE_TTL_SECONDS, order_data)
         return order_data
     except Exception as e:
-        logger.error(f"[fetch_shopify_order] Error for order {order_identifier}: {e}")
+        logger.error(f"[fetch_shopify_order] Order retrieval failed; error_type={type(e).__name__}")
         return None
 
 

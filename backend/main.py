@@ -135,7 +135,6 @@ try:
     from src.api.routes.admin import router as api_admin_router
     from src.api.routes.support import router as support_router
     from src.api.routes.tickets import router as tickets_router
-    from src.api.routes.auth import router as auth_router
     from src.api.routes.shopify_auth import router as shopify_auth_router
     from src.api.routes.webhooks.shopify import router as shopify_webhook_router
     from src.api.routes.returns import router as returns_router
@@ -278,10 +277,6 @@ try:
       register_router(tickets_router, prefix="/api")
     except: pass
 
-    try:
-      from src.api.routes.auth import router as auth_router
-      register_router(auth_router)
-    except: pass
 
     try:
       from src.api.routes.webhooks.shopify import router as shopify_webhook_router

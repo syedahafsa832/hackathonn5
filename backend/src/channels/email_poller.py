@@ -112,7 +112,7 @@ class EmailPoller:
             try:
                 brand_count = await self._poll_all_inboxes()
             except Exception as e:
-                logger.exception("Email polling error")
+                logger.error(f"Email polling error; error_type={type(e).__name__}")
                 await asyncio.sleep(5)
 
             self._csat_loop_counter += 1
@@ -121,7 +121,7 @@ class EmailPoller:
                 try:
                     await self._send_csat_surveys()
                 except Exception as e:
-                    logger.error(f"[CSAT] Survey send failed: {e}")
+                    logger.error(f"[CSAT] Survey send failed; error_type={type(e).__name__}")
 
             # Few brands (e.g. live testing) → poll faster since there's headroom
             sleep_interval = 10 if 0 < brand_count <= 2 else self.poll_interval
@@ -130,378 +130,12 @@ class EmailPoller:
     # ── Main dispatch ──────────────────────────────────────────────────────
 
     async def _poll_all_inboxes(self) -> int:
+        """Retired: inbound support email arrives only through merchant forwarding.
+
+        The background loop remains alive solely to run periodic CSAT surveys.
+        It must never query connected Gmail brands or call Gmail inbox APIs.
         """
-        Poll every brand that has Gmail connected, concurrently — Gmail API calls are
-        I/O-bound, so running them in parallel cuts worst-case per-brand latency without
-        adding real CPU load. Falls back to the single global Gmail handler if none are set up.
-        Returns the number of brands polled (used to pace the outer loop's sleep interval).
-        """
-        try:
-            from src.services.brand_gmail_service import brand_gmail_service
-            connected_brands = brand_gmail_service.get_connected_brands()
-        except Exception as e:
-            logger.error(f"Could not load connected brands: {e}")
-            connected_brands = []
-
-        # Forwarding-mode brands still have Gmail connected for outbound send,
-        # but their inbound messages arrive through Cloudflare. Never attempt
-        # Gmail list/get calls with their gmail.send-only tokens.
-        full_access_brands = [brand for brand in connected_brands if brand.get("gmail_connected")]
-        brands = [
-            brand for brand in full_access_brands
-            if brand.get("email_ingestion_mode", "gmail_polling") != "forwarding"
-        ]
-
-        if brands:
-            # Build set of ALL brand Gmail addresses once per cycle.
-            # Any email whose sender matches one of these is an AI outbound reply
-            # that was delivered back into another brand's inbox — skip it to
-            # prevent cross-brand AI-to-AI loops.
-            all_brand_emails = frozenset(
-                b.get("gmail_email", "").lower()
-                for b in brands
-                if b.get("gmail_email")
-            )
-
-            async def _poll_one(brand):
-                try:
-                    await self._poll_brand_inbox(brand, all_brand_emails)
-                except Exception as e:
-                    logger.exception(f"[Poller] Brand {brand.get('id')} poll failed")
-
-            await asyncio.gather(*[_poll_one(b) for b in brands])
-            return len(brands)
-        elif not full_access_brands:
-            # Send-only OAuth alone does not provide inbox polling. Until a
-            # brand is activated for forwarding, preserve the legacy global
-            # inbox fallback exactly as before.
-            await self._poll_global_inbox()
-            return 0
-        else:
-            # Full-access brands exist, but all are forwarding-mode. Their
-            # inbound messages arrive through Cloudflare, not Gmail polling.
-            return 0
-
-    # ── Per-brand polling ──────────────────────────────────────────────────
-
-    async def _get_required_interval(self, brand: dict) -> int:
-        """Founding-cohort (free) brands poll at half the configured frequency."""
-        try:
-            tenant_id = brand.get("tenant_id")
-            if not tenant_id:
-                return self.poll_interval
-            tenants = await asyncio.to_thread(supabase_select, "tenants", {"id": f"eq.{tenant_id}"})
-            if tenants and tenants[0].get("plan") == "founding_free":
-                return self.poll_interval * 2
-        except Exception:
-            pass
-        return self.poll_interval
-
-    async def _poll_brand_inbox(self, brand: dict, all_brand_emails: frozenset = frozenset()):
-        try:
-            from src.services.brand_gmail_service import brand_gmail_service
-
-            brand_id = brand["id"]
-            support_email = (brand.get("support_email") or "").lower()
-
-            # Determine last_polled_at; fall back to 24h ago if NULL
-            last_polled_at = brand.get("last_polled_at")
-
-            # Founding-cohort (free) brands poll at half frequency — they're capped at
-            # 5 tickets/day anyway, no need to burn Gmail quota at the paid-tier cadence.
-            required_interval = await self._get_required_interval(brand)
-            if last_polled_at:
-                try:
-                    last_dt = datetime.fromisoformat(last_polled_at.replace("Z", "+00:00"))
-                    elapsed = (datetime.now(timezone.utc) - last_dt).total_seconds()
-                    if elapsed < required_interval:
-                        return
-                except Exception:
-                    pass
-
-            if last_polled_at:
-                since_dt = datetime.fromisoformat(last_polled_at.replace("Z", "+00:00"))
-            else:
-                since_dt = datetime.now(timezone.utc) - timedelta(hours=24)
-                logger.info(f"[Poller] Brand {brand.get('name')}: last_polled_at is NULL, falling back to 24h ago ({since_dt.isoformat()})")
-
-            # Gmail search expects a date (YYYY/MM/DD) after which to search, not a Unix timestamp.
-            since_str = since_dt.strftime('%Y/%m/%d')
-            gmail_query = f"in:inbox after:{since_str}"
-            logger.info(f"[POLL] Brand {brand.get('id')} ({brand.get('gmail_email')}): last_polled_at = {last_polled_at}")
-            logger.info(f"[POLL] Gmail query: {gmail_query}")
-
-            try:
-                emails = await brand_gmail_service.get_new_emails(brand, max_results=50, since_dt=since_dt)
-            except Exception as fetch_err:
-                logger.error(f"[Poller] Gmail fetch failed for brand '{brand.get('name')}': {fetch_err} — skipping last_polled_at update to retry next cycle")
-                return
-            logger.info(f"[POLL] Messages found: {len(emails)}")
-            processed_count = 0
-            failure_count = 0
-
-            # Each email is handled independently (concurrently) so one slow
-            # AI/provider/Gmail-send pipeline can't delay another email's own
-            # "create ticket immediately" stage in message_processor.py.
-            # Grouped by Gmail thread first: two messages in the SAME thread
-            # must still run strictly in order within that thread, or both
-            # could concurrently see "no ticket yet" and create duplicate
-            # tickets (message_processor.py's STAGE 1.5 relies on sequential
-            # processing per thread). Messages with no thread_id can never
-            # collide, so each gets its own single-email group.
-            groups: Dict[str, List[dict]] = {}
-            for email in emails:
-                key = email.get("thread_id") or f"__no_thread_{email.get('id')}"
-                groups.setdefault(key, []).append(email)
-
-            async def _handle_one(email):
-                try:
-                    await _handle_one_inner(email)
-                except Exception:
-                    # Defensive: an unexpected exception anywhere in this
-                    # email's own filtering/processing (not just
-                    # process_message, which already has its own try/except
-                    # below) must never affect any other concurrently
-                    # running email or abort the rest of the batch.
-                    logger.exception(f"[Poller] Unexpected error handling message {email.get('id')} for brand {brand_id}")
-
-            async def _handle_one_inner(email):
-                nonlocal processed_count, failure_count
-                sender = email["sender_email"].lower()
-                thread_id = email.get("thread_id")
-                gmail_msg_id = email.get("id")
-
-                # Skip emails whose sender is ANY connected brand Gmail address.
-                # The AI sends replies FROM brand addresses; when those replies land in
-                # another brand's inbox the old per-brand check missed them, causing
-                # cross-brand infinite Re: loops (brand A replies → lands in brand B's
-                # inbox → brand B replies → lands in brand A's inbox → ...).
-                if sender in all_brand_emails:
-                    logger.info(f"[Poller] Skipping brand-owned address email from {sender} — cross-brand loop prevention")
-                    return
-
-                # Skip deep reply chains (Re: Re: Re: ≥ 3) — second line of loop defence
-                subject = email.get("subject", "")
-                re_count = subject.lower().count("re:")
-                if re_count >= 3:
-                    logger.info(f"[Poller] Skipping deep reply chain (Re: count={re_count}): {subject[:60]}")
-                    return
-
-                # Skip genuinely outbound messages that land back in this inbox
-                # (an auto-forwarder, ticketing tool, or third-party integration
-                # that echoes our own reply back without preserving the original
-                # sender address or bumping the Re: count) — third, independent
-                # line of loop defence, using Gmail's own SENT label rather than
-                # scanning the body for our signature text.
-                #
-                # The previous version searched the ENTIRE body (including
-                # quoted history Gmail appends below every reply) for "- Luna",
-                # so any customer reply to a thread Luna had already answered
-                # was silently dropped — confirmed live via
-                # "[Poller] Skipping email containing our own reply signature"
-                # firing on a genuine new customer message that merely quoted
-                # Luna's prior reply underneath it. Signature text is never a
-                # reliable identity signal (a customer can just as easily paste
-                # or forward our own wording); Gmail's SENT label is authoritative
-                # metadata this account's own API already returns per message
-                # (see brand_gmail_service.py's label_ids field, already relied
-                # on by email_filter_service.py for category filtering) and is
-                # set if and only if this Gmail account actually sent the message.
-                if "SENT" in (email.get("label_ids") or []):
-                    logger.info(f"[Poller] Skipping message with Gmail SENT label (our own outbound mail) — loop prevention")
-                    return
-
-                # Skip if this exact Gmail message was already stored (survives restarts).
-                # Checks processed_gmail_message_ids (every message folded into a
-                # ticket - the creating message AND any thread-continuation
-                # replies via STAGE 1.5), not just the legacy gmail_message_id
-                # column (which only ever reflects the ticket-creating message
-                # and previously let every same-day reply be reprocessed on each
-                # poll cycle - see migration 060). The `eq.` check on
-                # gmail_message_id is kept as a fallback for rows written before
-                # the new column existed/was backfilled.
-                if gmail_msg_id:
-                    try:
-                        already_seen = await asyncio.to_thread(
-                            supabase_select, "tickets",
-                            {"processed_gmail_message_ids": f"cs.{{{gmail_msg_id}}}"}
-                        )
-                        if not already_seen:
-                            already_seen = await asyncio.to_thread(
-                                supabase_select, "tickets", {"gmail_message_id": f"eq.{gmail_msg_id}"}
-                            )
-                        if already_seen:
-                            logger.debug(f"[Poller] Skipping already-processed message {gmail_msg_id}")
-                            return
-                    except Exception:
-                        pass  # column may not exist yet — safe to continue
-
-                    # Skip if the merchant already discarded this exact quarantine
-                    # item. Gmail's `after:` search is date-level, so a discarded
-                    # message keeps reappearing in every poll for the rest of that
-                    # day - without this check it re-runs classification from
-                    # scratch each time, and a different (or nondeterministic)
-                    # outcome could let it through to a real ticket, silently
-                    # overriding the merchant's decision.
-                    try:
-                        discarded = await asyncio.to_thread(
-                            supabase_select, "email_quarantine",
-                            {"gmail_message_id": f"eq.{gmail_msg_id}", "status": "eq.discarded"},
-                        )
-                        if discarded:
-                            logger.debug(f"[Poller] Skipping discarded message {gmail_msg_id}")
-                            return
-                    except Exception:
-                        pass
-
-                # ── Filter evaluation (runs before any ticket or AI work) ──
-                logger.info(f"[email_filter] evaluating gmail_message_id={gmail_msg_id} sender={sender} brand={brand.get('name')}")
-                email["brand_support_email"] = support_email
-                filter_result = await asyncio.to_thread(email_filter_service.evaluate, email, brand_id)
-                await asyncio.to_thread(email_filter_service.log_decision, brand_id, sender, thread_id, filter_result, gmail_msg_id)
-
-                if filter_result.decision == "blocked":
-                    logger.info(
-                        f"[email_filter] rejected gmail_message_id={gmail_msg_id} sender={sender} "
-                        f"reason={filter_result.reason} (brand: {brand['name']})"
-                    )
-                    return
-
-                # ── Guardian evaluation (Layers 4–5: AI intent + confidence gate) ──
-                # evaluate() is async now — it awaits ai_provider_manager directly,
-                # which owns a loop-bound semaphore (mistral_limiter.py) and can't
-                # be driven from a separate thread's event loop the way
-                # asyncio.to_thread + evaluate()'s own internals used to run.
-                guardian_result = await email_guardian_service.evaluate(
-                    email, brand_id, brand_name=brand.get("name"), agent_name=brand.get("agent_name") or "Luna"
-                )
-                await asyncio.to_thread(
-                    email_guardian_service.log_guardian_decision, brand_id, sender, thread_id, guardian_result, gmail_msg_id
-                )
-
-                if guardian_result.decision in ("blocked", "quarantined"):
-                    logger.info(
-                        f"[email_filter] {guardian_result.decision} gmail_message_id={gmail_msg_id} sender={sender} "
-                        f"reason={guardian_result.reason} classification={guardian_result.classification}"
-                    )
-                    return
-
-                logger.info(
-                    f"[email_filter] accepted gmail_message_id={gmail_msg_id} sender={sender} "
-                    f"classification={guardian_result.classification} confidence={guardian_result.confidence:.2f}"
-                )
-
-                auto_reply_enabled = guardian_result.auto_reply_enabled
-
-                # loop_risk is intentionally NOT checked here anymore — it used
-                # to hard-drop the inbound message before it ever reached
-                # message_processor.py, so a genuine customer reply on a
-                # loop-risk thread (2+ auto-replies already sent) vanished
-                # with zero trace: never appended to messages, never marked
-                # in processed_gmail_message_ids, no ticket update at all.
-                # The message must always be ingested; loop_risk now only
-                # suppresses the AI's own auto-reply SEND, inside
-                # message_processor.py (both the main path and the
-                # provider-retry path), right before should_auto_reply is
-                # acted on — never before ingestion.
-
-                # ── New ticket, or thread continuation (message_processor.py
-                # appends to the existing ticket and generates a real reply
-                # for it — see STAGE 1.5 there) ──────────────────────────
-                payload = {
-                    "channel":            "email",
-                    "content":            email["body"],
-                    "customer_email":     email["sender_email"],
-                    "customer_name":      email["sender_name"],
-                    "subject":            email["subject"],
-                    "timestamp":          datetime.now(timezone.utc).isoformat(),
-                    "store_id":           brand_id,
-                    "brand_name":         brand.get("name", ""),
-                    "gmail_thread_id":    thread_id,
-                    "gmail_message_id":   gmail_msg_id,
-                    # Gmail's own internalDate, if brand_gmail_service could read
-                    # it - the real "when did this arrive" timestamp, used for
-                    # ticket.last_customer_message_at instead of processing time.
-                    "received_at":        email.get("gmail_received_at"),
-                    # Classification fields from filter service
-                    "email_category":     filter_result.email_category,
-                    "sender_type":        filter_result.sender_type,
-                    # Guardian flag — suppresses AI email reply when False
-                    "auto_reply_enabled": auto_reply_enabled,
-                }
-
-                if self.processor:
-                    try:
-                        result = await self.processor.process_message("email_incoming", payload)
-                        if isinstance(result, dict) and result.get("status") == "error":
-                            failure_count += 1
-                            logger.error(f"[Poller] Processor error for brand {brand_id} message {gmail_msg_id}: {result.get('error')}")
-                        else:
-                            processed_count += 1
-                            ticket_id = result.get("ticket_id") if isinstance(result, dict) else None
-                            logger.info(
-                                f"[email_filter] ticket_created ticket_id={ticket_id} gmail_message_id={gmail_msg_id} "
-                                f"sender={sender} brand='{brand['name']}'"
-                            )
-                    except Exception:
-                        failure_count += 1
-                        logger.exception(f"[Poller] Processor exception for brand {brand_id} message {gmail_msg_id}")
-
-            async def _handle_group(group_emails):
-                for email in group_emails:
-                    await _handle_one(email)
-
-            # Groups (independent Gmail threads) run concurrently; each
-            # group's own messages still run in strict order internally.
-            await asyncio.gather(*[_handle_group(g) for g in groups.values()])
-
-            # gmail_fetch_failures: messages Gmail's search matched but this
-            # backend could NOT retrieve this poll (a genuine content-fetch
-            # error inside get_new_emails - see FetchedEmails.fetch_failures).
-            # getattr's default (0) keeps this identical to today's behavior
-            # for a bare-list return, which every existing mock of
-            # get_new_emails still uses. Folded into `failures` so this one
-            # summary line stays truthful - previously a Gmail-level fetch
-            # failure was silently swallowed inside get_new_emails and never
-            # counted anywhere, so a poll with real failures could log
-            # "failures=0".
-            gmail_fetch_failures = getattr(emails, "fetch_failures", 0)
-            logger.info(
-                f"[POLL] Brand {brand_id} summary: fetched={len(emails)} processed={processed_count} "
-                f"failures={failure_count + gmail_fetch_failures}"
-                + (f" (gmail_fetch_failures={gmail_fetch_failures})" if gmail_fetch_failures else "")
-            )
-
-            # Advance last_polled_at to the newest Gmail internalDate actually
-            # fetched this cycle - NOT wall-clock now(). A cycle that queries
-            # Gmail before its search index has caught up on a just-sent
-            # message would otherwise still stamp "now" as the cursor, which
-            # is already past that message's real timestamp - every later
-            # cycle's since_dt filter then excludes it forever, with zero
-            # trace anywhere (not in messages, not in processed_gmail_message_ids,
-            # not in quarantine - confirmed live for a customer's "yo" reply).
-            # since_dt above is this cycle's starting cursor (existing
-            # last_polled_at, or the 24h fallback) - only ever advance past
-            # it, never past "now", and never backward; zero emails this
-            # cycle means the cursor is left exactly as-is.
-            new_cursor = since_dt
-            for _email in emails:
-                _ts = _email.get("gmail_received_at")
-                if _ts and _ts > new_cursor:
-                    new_cursor = _ts
-            if new_cursor > since_dt:
-                try:
-                    await asyncio.to_thread(
-                        supabase_update, "brands", {"id": f"eq.{brand_id}"}, {
-                            "last_polled_at": new_cursor.isoformat(),
-                        }
-                    )
-                    logger.debug(f"[Poller] Updated last_polled_at for brand '{brand.get('name')}' to {new_cursor.isoformat()}")
-                except Exception as ts_err:
-                    logger.warning(f"[Poller] Could not update last_polled_at for brand {brand_id}: {ts_err}")
-
-        except Exception as e:
-            logger.error(f"[Poller] Error polling brand '{brand.get('name')}': {e}")
+        return 0
 
     # ── CSAT surveys ──────────────────────────────────────────────────────
 
@@ -710,48 +344,20 @@ class EmailPoller:
                         references=csat_references,
                     )
                     if send_result.get("success"):
-                        logger.info(f"[CSAT] Sent survey for ticket {ticket['id']} to {customer_email}")
+                        logger.info(f"[CSAT] Sent survey for ticket {ticket['id']}; recipient omitted from logs.")
                     else:
-                        logger.warning(f"[CSAT] Survey send failed for ticket {ticket['id']}: {send_result.get('error')}")
+                        logger.warning(f"[CSAT] Survey send failed for ticket {ticket['id']}; provider error detail omitted")
                 except Exception as e:
-                    logger.warning(f"[CSAT] Could not send survey for ticket {ticket['id']}: {e}")
+                    logger.warning(f"[CSAT] Could not send survey for ticket {ticket['id']}; error_type={type(e).__name__}")
         except Exception as e:
-            logger.error(f"[CSAT] _send_csat_surveys error: {e}")
+            logger.error(f"[CSAT] _send_csat_surveys failed; error_type={type(e).__name__}")
 
     # ── Legacy global inbox fallback ───────────────────────────────────────
 
     async def _poll_global_inbox(self):
-        try:
-            from production.channels.gmail_handler import gmail_handler
-            result = await gmail_handler.process_new_emails()
-
-            if result["count"] == 0:
-                return
-
-            support_email = os.getenv("SUPPORT_EMAIL_ADDRESS", "").lower()
-
-            for email in result["emails"]:
-                sender = email["sender_email"].lower()
-                if sender == support_email:
-                    continue
-                if _is_automated(sender, email["body"]):
-                    logger.info(f"[Poller] Skipping automated email from {sender}")
-                    continue
-
-                payload = {
-                    "channel":        "email",
-                    "content":        email["body"],
-                    "customer_email": email["sender_email"],
-                    "customer_name":  email["sender_name"],
-                    "subject":        email["subject"],
-                    "timestamp":      datetime.now(timezone.utc).isoformat(),
-                }
-
-                if self.processor:
-                    await self.processor.process_message("email_incoming", payload)
-
-        except Exception as e:
-            logger.error(f"[Poller] Global inbox error: {e}")
+        """Retired: tResolv no longer reads any Gmail inbox."""
+        logger.info("[Poller] Global Gmail inbox polling is retired; use merchant forwarding.")
+        return
 
 
 

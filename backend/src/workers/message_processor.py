@@ -82,7 +82,7 @@ async def _log_ticket_event(ticket_id: Optional[str], brand_id: Optional[str], s
             "detail": detail,
         })
     except Exception as e:
-        logger.debug(f"[PROCESSOR] ticket_events insert failed (non-blocking): {e}")
+        logger.debug(f"[PROCESSOR] ticket_events insert failed (non-blocking); error_type={type(e).__name__}")
 
 
 class UnifiedMessageProcessor:
@@ -101,7 +101,7 @@ class UnifiedMessageProcessor:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"[PROCESSOR] Unexpected error in keep-alive loop: {e}", exc_info=True)
+                logger.error(f"[PROCESSOR] Unexpected keep-alive error; error_type={type(e).__name__}")
                 await asyncio.sleep(5)
 
     async def stop(self):
@@ -159,9 +159,9 @@ class UnifiedMessageProcessor:
 
             logger.info(f"[PROCESSOR] ========== NEW MESSAGE ==========")
             logger.info(f"[PROCESSOR] Channel: {channel}")
-            logger.info(f"[PROCESSOR] Customer: {customer_email}")
-            logger.info(f"[PROCESSOR] Subject: {subject}")
-            logger.info(f"[PROCESSOR] Content: {content[:100]}...")
+            logger.info("[PROCESSOR] Support message received; sender omitted from logs.")
+            logger.info("[PROCESSOR] Support message subject omitted from logs.")
+            logger.info("[PROCESSOR] Support message content omitted from logs.")
 
             if not customer_email:
                 logger.warning("[PROCESSOR] Message missing customer email, cannot process.")
@@ -169,7 +169,7 @@ class UnifiedMessageProcessor:
 
             # Filter automated emails
             if self._is_automated(customer_email, content):
-                logger.info(f"[PROCESSOR] Skipping automated email from {customer_email}")
+                logger.info("[PROCESSOR] Skipping automated email; sender omitted from logs.")
                 return {"ticket_id": None, "status": "skipped", "reason": "automated"}
 
             # ========== STAGE 1.5: EMAIL THREAD DEDUP ==========
@@ -225,16 +225,16 @@ class UnifiedMessageProcessor:
                             updates["status"] = "open"
                         await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{early_ticket_id}"}, updates)
                         early_ticket = {**existing_ticket, **updates}
-                        logger.info(f"[PROCESSOR] Thread match found — appended message, continuing with ticket {early_ticket_id}")
+                        logger.info("[PROCESSOR] Thread match found; message appended to existing support ticket.")
                 except Exception as thread_err:
-                    logger.warning(f"[PROCESSOR] Thread check failed (treating as new ticket): {thread_err}")
+                    logger.warning(f"[PROCESSOR] Thread check failed (treating as new ticket); error_type={type(thread_err).__name__}")
 
             # ========== STAGE 1.6: ORDER DETECTION ==========
             detected_order_id = None
             order_match = re.search(r'#?(\d{4,6})', content)
             if order_match:
                 detected_order_id = order_match.group(1)
-                logger.info(f"[PROCESSOR] Detected order ID: {detected_order_id}")
+                logger.info("[PROCESSOR] Order reference detected; identifier omitted from logs.")
 
             # ========== STAGE 1.7: SENTIMENT + AUTO-TAG ==========
             customer_sentiment = self._detect_email_sentiment(content, subject)
@@ -268,9 +268,9 @@ class UnifiedMessageProcessor:
                         "sender_type": sender_type,
                     })
                     early_ticket_id = early_ticket.get("id") if early_ticket else None
-                    logger.info(f"[PROCESSOR] ✓ Ticket created immediately: {early_ticket_id} (status=processing)")
+                    logger.info("[PROCESSOR] Ticket created immediately (status=processing); ticket identifier omitted.")
                 except Exception as early_err:
-                    logger.warning(f"[PROCESSOR] Early ticket creation failed (non-blocking): {early_err}")
+                    logger.warning(f"[PROCESSOR] Early ticket creation failed (non-blocking); error_type={type(early_err).__name__}")
             logger.info(f"[TIMING] Ticket intake: {time.monotonic() - t_start:.2f}s")
             await _log_ticket_event(early_ticket_id, store_id, "message_received", "New customer message received")
             if detected_order_id:
@@ -293,7 +293,7 @@ class UnifiedMessageProcessor:
                             brand_rows = await asyncio.to_thread(supabase_select, "brands", {"id": f"eq.{store_id}"})
                             if brand_rows and brand_rows[0].get("tenant_id"):
                                 tenant_id = brand_rows[0]["tenant_id"]
-                                logger.info(f"[PROCESSOR] Tenant found via brand: {tenant_id}")
+                                logger.info("[PROCESSOR] Tenant resolved via brand association.")
                         except Exception:
                             pass
 
@@ -304,7 +304,7 @@ class UnifiedMessageProcessor:
                             tenants = await asyncio.to_thread(supabase_select, "tenants", {"support_email": f"eq.{to_email}"})
                             if tenants:
                                 tenant_id = tenants[0].get("id")
-                                logger.info(f"[PROCESSOR] Tenant found by to_email: {tenant_id}")
+                                logger.info("[PROCESSOR] Tenant resolved via recipient mapping.")
 
                     # 3. Try SUPPORT_EMAIL_ADDRESS env var
                     if not tenant_id:
@@ -313,7 +313,7 @@ class UnifiedMessageProcessor:
                             tenants = await asyncio.to_thread(supabase_select, "tenants", {"support_email": f"eq.{support_email}"})
                             if tenants:
                                 tenant_id = tenants[0].get("id")
-                                logger.info(f"[PROCESSOR] Tenant found by env support email: {tenant_id}")
+                                logger.info("[PROCESSOR] Tenant resolved via configured support address.")
 
                     # 4. Last resort: first active tenant — ONLY for the single-tenant
                     # dev/staging placeholder store_id. A real brand (store_id is an
@@ -330,10 +330,10 @@ class UnifiedMessageProcessor:
                         if tenants:
                             tenant_id = tenants[0].get("id")
                     elif not tenant_id and store_id:
-                        logger.warning(f"[PROCESSOR] No tenant resolved for brand {store_id} — run migration 019. Proceeding without tenant-scoped entitlement/quota/action-creation for this message rather than guessing a tenant.")
+                        logger.warning("[PROCESSOR] No tenant resolved for brand; proceeding without tenant-scoped entitlement/quota/action-creation rather than guessing.")
 
                 except Exception as tenant_error:
-                    logger.warning(f"[PROCESSOR] Tenant lookup failed: {tenant_error}")
+                    logger.warning(f"[PROCESSOR] Tenant lookup failed; error_type={type(tenant_error).__name__}")
 
             # ========== STAGE 2.55: AI ENTITLEMENT (trial/subscription gate) ==========
             # Runs as early as possible once the tenant is known — before the
@@ -351,7 +351,7 @@ class UnifiedMessageProcessor:
             entitlement = plan_service.check_ai_entitlement(tenant_id)
             if not entitlement["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] AI entitlement denied for tenant {tenant_id} "
+                    "[PROCESSOR] AI entitlement denied; tenant identifier omitted "
                     f"(plan={entitlement['plan']} reason={entitlement['reason']}) — routing to human, no AI call made"
                 )
                 if early_ticket_id:
@@ -376,7 +376,7 @@ class UnifiedMessageProcessor:
             limit_check = plan_service.can_process_ticket(tenant_id)
             if not limit_check["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] Daily ticket limit reached for tenant {tenant_id} "
+                    "[PROCESSOR] Daily ticket limit reached; tenant identifier omitted "
                     f"(plan={limit_check['plan']} used={limit_check['used']}/{limit_check['limit']}) — queuing without AI reply"
                 )
                 if early_ticket_id:
@@ -402,7 +402,7 @@ class UnifiedMessageProcessor:
                 store_id=store_id,
                 name=customer_name
             )
-            logger.info(f"[PROCESSOR] Customer resolved: {customer.get('id', 'unknown')}")
+            logger.info("[PROCESSOR] Customer record resolved; customer identifier omitted from logs.")
 
             # ========== STAGE 4: MANUAL MODE CHECK ==========
             if ai_mode == "manual":
@@ -434,7 +434,7 @@ class UnifiedMessageProcessor:
             ai_limit_check = plan_service.check_limit(tenant_id, "ai_replies")
             if not ai_limit_check["allowed"]:
                 logger.info(
-                    f"[PROCESSOR] AI-reply limit reached for tenant {tenant_id} "
+                    "[PROCESSOR] AI-reply limit reached; tenant identifier omitted "
                     f"(plan={ai_limit_check['plan']} used={ai_limit_check['used']}/{ai_limit_check['limit']}) — routing to human"
                 )
                 if early_ticket_id:
@@ -471,7 +471,7 @@ class UnifiedMessageProcessor:
                 customer["history"] = _history
 
             t_ai_start = time.monotonic()
-            logger.info(f"[PROCESSOR] Generating AI response (tenant_id={tenant_id})...")
+            logger.info("[PROCESSOR] Generating AI response; tenant identifier omitted.")
 
             # Reuses the agent's existing on_progress emission points (order
             # lookup, eligibility check, policy verified, ...) - previously
@@ -513,7 +513,7 @@ class UnifiedMessageProcessor:
                     "AI provider temporarily unavailable — retry scheduled" if queued
                     else "AI provider temporarily unavailable — retry already scheduled",
                 )
-                logger.info(f"[PROCESSOR] Provider outage — ticket {early_ticket_id} queued for automatic retry")
+                logger.info("[PROCESSOR] Provider outage; support ticket queued for automatic retry.")
                 return {"ticket_id": early_ticket_id, "status": "ai_retry_pending"}
             # ai_reply_generated is only set on the real model-generated path —
             # every fallback path (provider outage, empty response, JSON parse
@@ -557,7 +557,7 @@ class UnifiedMessageProcessor:
                 )
 
             logger.info(f"[PROCESSOR] AI Result - Intent: {intent}, Confidence: {confidence:.0%}, Risk: {risk_level}")
-            logger.info(f"[PROCESSOR] AI Reply Preview: {reply_body[:100]}..." if reply_body else "[PROCESSOR] No reply generated")
+            logger.info(f"[PROCESSOR] Reply generated={bool(reply_body)}; reply content omitted from logs.")
             if reply_body:
                 await _log_ticket_event(early_ticket_id, store_id, "draft_ready", "Draft ready")
 
@@ -598,7 +598,7 @@ class UnifiedMessageProcessor:
                 is_overridden = await self._check_thread_override(customer_email, subject, store_id)
 
             if is_overridden:
-                logger.info(f"[PROCESSOR] Human override active for email thread: {subject}")
+                logger.info("[PROCESSOR] Human override active for support conversation; subject and identifiers omitted.")
 
             # ========== STAGE 8: DECISION LOGIC ==========
             routing = self._decide_ticket_routing(
@@ -622,7 +622,7 @@ class UnifiedMessageProcessor:
             # normally (a genuine human-request/escalation is a status
             # change and/or draft, not an auto-sent reply).
             if early_ticket and early_ticket.get("loop_risk") and should_auto_reply:
-                logger.info(f"[PROCESSOR] loop_risk=true on ticket {early_ticket_id} - suppressing AI auto-reply send (message already saved)")
+                logger.info("[PROCESSOR] loop_risk=true; suppressing AI auto-reply send (message already saved).")
                 should_auto_reply = False
             # Repeated-reply guard: the AI generating the exact same answer
             # again (normalized) is a real loop signal on its own, distinct
@@ -630,7 +630,7 @@ class UnifiedMessageProcessor:
             # before 5 turns, without waiting for the count to trip. Cheap
             # deterministic string comparison only, no embeddings/LLM call.
             if early_ticket and should_auto_reply and _is_repeat_ai_reply(reply_body, early_ticket.get("messages")):
-                logger.info(f"[PROCESSOR] Repeated AI reply detected on ticket {early_ticket_id} - suppressing send, marking loop_risk")
+                logger.info("[PROCESSOR] Repeated AI reply detected; suppressing send and marking loop_risk.")
                 should_auto_reply = False
                 ticket_payload["loop_risk"] = True
             if routing["status"] is not None:
@@ -647,7 +647,7 @@ class UnifiedMessageProcessor:
                 ticket_payload["ai_reply"] = routing["ai_reply"]
             if routing.get("ai_draft") is not None:
                 ticket_payload["ai_draft"] = routing["ai_draft"]
-            logger.info(f"[PROCESSOR] Routing decision: {routing['log_message']}")
+            logger.info("[PROCESSOR] Routing decision recorded; identifiers and details omitted from logs.")
 
             # ========== STAGE 9: UPDATE TICKET with AI results (was created at Stage 1.8) ==========
             logger.info(f"[PROCESSOR] Finalising ticket with status: {ticket_payload.get('status')}")
@@ -676,11 +676,11 @@ class UnifiedMessageProcessor:
                 update_fields["updated_at"] = datetime.now(timezone.utc).isoformat()
                 await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{early_ticket_id}"}, update_fields)
                 ticket_id = early_ticket_id
-                logger.info(f"[PROCESSOR] ✓ Ticket updated: {ticket_id} → {ticket_payload.get('status')}")
+                logger.info(f"[PROCESSOR] Ticket updated; status={ticket_payload.get('status')}")
             else:
                 ticket = await supabase_service.create_ticket(ticket_payload)
                 ticket_id = ticket.get('id') if ticket else None
-                logger.info(f"[PROCESSOR] ✓ Ticket created (fallback): {ticket_id}")
+                logger.info("[PROCESSOR] Ticket created through fallback path.")
 
             # ========== STAGE 9.5: ACTION DETECTION — RETIRED ==========
             # This used to run its own independent detect_and_create() call
@@ -715,7 +715,7 @@ class UnifiedMessageProcessor:
             # ========== STAGE 10: SEND EMAIL RESPONSE ==========
             email_actually_sent = False
             if should_auto_reply and reply_body and auto_reply_enabled:
-                logger.info(f"[PROCESSOR] Sending email to {customer_email}...")
+                logger.info("[PROCESSOR] Sending email reply; recipient and ticket identifiers omitted from logs.")
                 t_send_start = time.monotonic()
                 email_actually_sent = await self._send_email_with_logging(
                     customer_email, subject, ai_result, ticket_id, store_id=store_id
@@ -731,7 +731,7 @@ class UnifiedMessageProcessor:
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         })
                     except Exception as status_err:
-                        logger.warning(f"[PROCESSOR] Could not route unsent draft to human review: {status_err}")
+                        logger.warning(f"[PROCESSOR] Could not route unsent draft to human review; error_type={type(status_err).__name__}")
                     await _log_ticket_event(ticket_id, store_id, "needs_review",
                         "Email reply was not sent; draft requires human review", status="failed")
             else:
@@ -784,7 +784,7 @@ class UnifiedMessageProcessor:
                         logger.info(f"[PROCESSOR] auto_reply_count={new_count}, loop_risk={new_count >= max_replies}")
                     await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, update)
                 except Exception as loop_err:
-                    logger.warning(f"[PROCESSOR] messages append failed (non-blocking): {loop_err}")
+                    logger.warning(f"[PROCESSOR] messages append failed (non-blocking); error_type={type(loop_err).__name__}")
 
             # ========== STAGE 11: RETURN RESULT ==========
             result = {
@@ -792,12 +792,12 @@ class UnifiedMessageProcessor:
                 "status": ticket_payload.get("status"),
                 "email_sent": email_actually_sent
             }
-            logger.info(f"[PROCESSOR] ========== COMPLETE: {result} ==========")
+            logger.info("[PROCESSOR] Message processing completed; result payload omitted from logs.")
             logger.info(f"[TIMING] Total pipeline: {time.monotonic() - t_start:.2f}s")
             return result
 
         except Exception as e:
-            logger.error(f"[PROCESSOR] ERROR: {str(e)}", exc_info=True)
+            logger.error(f"[PROCESSOR] Message processing failed; error_type={type(e).__name__}")
             logger.info(f"[TIMING] Total pipeline (errored): {time.monotonic() - t_start:.2f}s")
             # The ticket (if one was already created at STAGE 1.8) was left at
             # status="processing" with nothing else to update it — every other
@@ -818,7 +818,7 @@ class UnifiedMessageProcessor:
                     })
                     await _log_ticket_event(early_ticket_id, store_id, "escalated", "Escalated after an unexpected processing error", status="failed")
                 except Exception as update_err:
-                    logger.error(f"[PROCESSOR] Could not mark ticket {early_ticket_id} escalated after crash: {update_err}")
+                    logger.error(f"[PROCESSOR] Could not mark interrupted ticket escalated; error_type={type(update_err).__name__}; identifier omitted.")
             return {"ticket_id": early_ticket_id, "status": "error", "error": str(e)}
 
     async def retry_pending_response(self, retry_row: Dict[str, Any]) -> Dict[str, Any]:
@@ -969,12 +969,12 @@ class UnifiedMessageProcessor:
             return {"outcome": "cancelled", "reason": "already_responded_during_retry"}
 
         if fresh.get("loop_risk") and should_auto_reply:
-            logger.info(f"[ProviderRetry] loop_risk=true on ticket {ticket_id} - suppressing AI auto-reply send")
+            logger.info("[ProviderRetry] loop_risk=true; suppressing AI auto-reply send.")
             should_auto_reply = False
 
         repeat_detected = should_auto_reply and _is_repeat_ai_reply(reply_body, fresh.get("messages"))
         if repeat_detected:
-            logger.info(f"[ProviderRetry] Repeated AI reply detected on ticket {ticket_id} - suppressing send, marking loop_risk")
+            logger.info("[ProviderRetry] Repeated AI reply detected; suppressing send and marking loop_risk.")
             should_auto_reply = False
 
         email_actually_sent = False
@@ -1010,7 +1010,7 @@ class UnifiedMessageProcessor:
                     msg_update["loop_risk"] = new_count >= max_replies
                 await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, msg_update)
             except Exception as e:
-                logger.warning(f"[ProviderRetry] messages append failed (non-blocking): {e}")
+                logger.warning(f"[ProviderRetry] messages append failed (non-blocking); error_type={type(e).__name__}")
 
         provider_retry_service.mark_succeeded(retry_row["id"])
         return {"outcome": "sent" if email_actually_sent else "no_action", "status": routing["status"]}
@@ -1200,7 +1200,7 @@ class UnifiedMessageProcessor:
                     subject = t.get("subject") or "prior conversation"
                     sections.append(f"Previous conversation ({subject}):\n" + "\n".join(lines))
             except Exception as e:
-                logger.warning(f"[PROCESSOR] Prior-ticket history lookup failed (non-blocking): {e}")
+                logger.warning(f"[PROCESSOR] Prior-ticket history lookup failed (non-blocking); error_type={type(e).__name__}")
 
         if not sections:
             return None
@@ -1252,7 +1252,7 @@ class UnifiedMessageProcessor:
             # equivalent check already enforces (v2_chat_widget.py's
             # check_conversation_override call) - costs one turn of no
             # auto-reply during a transient DB error rather than gambling.
-            logger.warning(f"[PROCESSOR] Override check failed ({e}) — failing closed")
+            logger.warning(f"[PROCESSOR] Override check failed; error_type={type(e).__name__}; failing closed")
             return True
 
     def _parse_confidence(self, text: str) -> int:
@@ -1334,7 +1334,7 @@ class UnifiedMessageProcessor:
         """Send email reply; True only when Gmail confirms the send."""
         try:
             logger.info(f"[EMAIL] ========== SENDING EMAIL ==========")
-            logger.info(f"[EMAIL] To: {email}, Ticket: {ticket_id}, store_id: {store_id}")
+            logger.info("[EMAIL] Sending reply; recipient, ticket, and store identifiers omitted from logs.")
 
             reply_body = ai_result.get("reply_body", "")
             reply_subject = ai_result.get("reply_subject", f"Re: {subject}")
@@ -1383,8 +1383,8 @@ class UnifiedMessageProcessor:
                             else:
                                 _thread_id = _ticket.get("gmail_thread_id")
                         logger.info(
-                            f"[EMAIL] Sending via brand Gmail: {brand.get('gmail_email')} "
-                            f"(mode={brand.get('email_ingestion_mode', 'gmail_polling')}, thread_id={_thread_id})"
+                            "[EMAIL] Sending via brand Gmail; store and account identifiers omitted; "
+                            "account address and thread identifiers omitted from logs."
                         )
                         forwarding_mode = brand.get("email_ingestion_mode") == "forwarding"
                         has_send_access = (
@@ -1393,7 +1393,7 @@ class UnifiedMessageProcessor:
                         )
                         if not has_send_access:
                             logger.warning(
-                                f"[EMAIL] Gmail send capability is not connected for brand {store_id}; "
+                                "[EMAIL] Gmail send capability is not connected; "
                                 "reply remains a draft."
                             )
                             result = {"status": "failed"}
@@ -1410,26 +1410,26 @@ class UnifiedMessageProcessor:
                             if result.get("success"):
                                 result = {"status": "sent", "id": result.get("id")}
                             else:
-                                logger.warning(f"[EMAIL] Brand Gmail send failed: {result.get('error')}")
+                                logger.warning("[EMAIL] Brand Gmail send failed; provider error detail omitted from logs.")
                                 result = {"status": "failed"}
                 except Exception as brand_err:
-                    logger.warning(f"[EMAIL] Brand Gmail error: {brand_err} — no global fallback; keep reply as draft")
+                    logger.warning(f"[EMAIL] Brand Gmail send failed; error_type={type(brand_err).__name__}; no global fallback; keep reply as draft")
                     result = None
 
             # No brand Gmail connected — skip sending
             if result is None or result.get("status") != "sent":
-                logger.warning(f"[EMAIL] No successful brand Gmail send for store {store_id}; reply NOT sent.")
+                logger.warning("[EMAIL] No successful brand Gmail send; reply NOT sent; store identifier omitted.")
                 return False
 
             if result.get('status') == 'sent':
-                logger.info(f"[EMAIL] ✓ SUCCESS - Email sent to {email}, ID: {result.get('id')}")
+                logger.info("[EMAIL] Email send confirmed; recipient and message identifiers omitted from logs.")
                 try:
                     await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, {
                         "email_sent": True,
                         "email_sent_at": datetime.now(timezone.utc).isoformat()
                     })
                 except Exception as update_err:
-                    logger.warning(f"[EMAIL] Could not update ticket email_sent flag: {update_err}")
+                    logger.warning(f"[EMAIL] Could not update ticket email_sent flag; error_type={type(update_err).__name__}")
                 # Set first_response_at if this is the first reply
                 try:
                     t_rows = await asyncio.to_thread(supabase_select, "tickets", {"id": f"eq.{ticket_id}"})
@@ -1441,14 +1441,14 @@ class UnifiedMessageProcessor:
                     pass
                 return True
             else:
-                logger.error(f"[EMAIL] FAILED - {result.get('error', 'Unknown error')}")
+                logger.error("[EMAIL] FAILED - provider error detail omitted from logs.")
                 return False
 
         except ImportError as e:
-            logger.error(f"[EMAIL] FAILED - Gmail handler import error: {e}")
+            logger.error(f"[EMAIL] Gmail sender module unavailable; error_type={type(e).__name__}")
             return False
         except Exception as e:
-            logger.error(f"[EMAIL] FAILED - Exception: {e}", exc_info=True)
+            logger.error(f"[EMAIL] FAILED - error_type={type(e).__name__}")
             return False
 
     async def send_email_response(self, email: str, subject: str, ai_result: Dict[str, Any]):

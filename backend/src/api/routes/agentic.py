@@ -145,15 +145,16 @@ Respond in JSON format only:
         }
 
         response = requests.post(MISTRAL_API_URL, json=payload, headers=headers, timeout=30)
+        status_code = response.status_code
 
-        if response.status_code == 200:
+        if status_code == 200:
             result = response.json()
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "{}")
             import json
             extracted = json.loads(content)
             return extracted
         else:
-            logger.error(f"Mistral API error: {response.status_code} - {response.text}")
+            logger.error(f"Mistral API request failed; status_code={status_code}; response body omitted.")
             # Return fallback extraction
             return {
                 "intent": "refund",
@@ -164,7 +165,7 @@ Respond in JSON format only:
             }
 
     except Exception as e:
-        logger.error(f"LLM extraction error: {e}")
+        logger.error(f"LLM extraction failed; error_type={type(e).__name__}")
         return {
             "intent": "refund",
             "requested_item": None,
@@ -229,7 +230,7 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
             )
         else:
             # Order not found in database - return error state
-            logger.warning(f"Order {order_id} not found in orders table")
+            logger.warning("Requested order was not found in the orders table; identifier omitted.")
             return ShopifyAudit(
                 order_id=order_id,
                 order_date="",
@@ -241,7 +242,7 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
             )
 
     except Exception as e:
-        logger.error(f"Shopify audit error: {e}")
+        logger.error(f"Shopify audit failed; error_type={type(e).__name__}")
         # Return error state instead of mock data
         return ShopifyAudit(
             order_id=order_id,
@@ -254,52 +255,77 @@ async def get_shopify_audit(order_id: str, brand_ids: Optional[List[str]] = None
         )
 
 
-async def check_inventory(requested_item: str, order_id: str) -> Optional[InventoryCheck]:
+async def check_inventory(
+    requested_item: str,
+    order_id: str,
+    brand_ids: Optional[List[str]] = None,
+) -> Optional[InventoryCheck]:
     """
-    Check live inventory levels for the requested item.
+    Check inventory using only products owned by the requesting tenant.
+
+    product_variants has no tenant/store column, so first resolve the
+    tenant's own products through products.store_id, then restrict the
+    variant query to those products' Shopify IDs. An unscoped size-only
+    query can otherwise select another merchant's stock record.
     """
+    if not brand_ids:
+        logger.warning("[Agentic] Inventory lookup skipped because tenant has no owned brands.")
+        return None
+
     try:
-        # Try to get inventory from Supabase
         from src.lib.supabase_client import supabase_select
 
-        # Extract size from requested_item
-        size = "M"  # Default
+        size = "M"
         if requested_item:
-            for s in ["XL", "L", "M", "S"]:
-                if s.lower() in requested_item.lower():
-                    size = s
+            for candidate in ["XL", "L", "M", "S"]:
+                if candidate.lower() in requested_item.lower():
+                    size = candidate
                     break
 
-        # Try to find variant by SKU or title containing the size
-        variants = supabase_select("product_variants", {"option1": f"eq.{size}"})
+        products = supabase_select("products", {
+            "store_id": f"in.({','.join(brand_ids)})",
+            "select": "shopify_id",
+        }) or []
+        shopify_product_ids = sorted({
+            str(int(row["shopify_id"]))
+            for row in products
+            if row.get("shopify_id") is not None and str(row["shopify_id"]).isdigit()
+        })
+        if not shopify_product_ids:
+            logger.info("[Agentic] No tenant-owned Shopify products available for inventory lookup.")
+            return InventoryCheck(
+                item_id="",
+                item_name="No product found for this store",
+                available_quantity=0,
+                in_stock=False,
+            )
 
-        if variants and len(variants) > 0:
+        variants = supabase_select("product_variants", {
+            "option1": f"eq.{size}",
+            "shopify_product_id": f"in.({','.join(shopify_product_ids)})",
+        }) or []
+
+        if variants:
             variant = variants[0]
-            available = variant.get("inventory_quantity", 0)
+            available = variant.get("inventory_quantity", 0) or 0
             return InventoryCheck(
                 item_id=str(variant.get("shopify_variant_id", "")),
                 item_name=variant.get("title", f"Product Size {size}"),
                 available_quantity=available,
-                in_stock=available > 0
+                in_stock=available > 0,
             )
 
-        # No variants found - return not in stock
-        logger.warning(f"No product variants found for size {size}")
+        logger.info("[Agentic] No tenant-owned product variant matched the requested size.")
         return InventoryCheck(
             item_id="",
             item_name="No variant found",
             available_quantity=0,
-            in_stock=False
+            in_stock=False,
         )
-
     except Exception as e:
-        logger.error(f"Inventory check error: {e}")
-        return InventoryCheck(
-            item_id="",
-            item_name="Error checking inventory",
-            available_quantity=0,
-            in_stock=False
-        )
+        # Unknown inventory state is not equivalent to out-of-stock.
+        logger.error(f"Inventory check failed; error_type={type(e).__name__}")
+        return None
 
 
 def calculate_agentic_strategy(ticket_body: str, shopify_order_data: dict, sentiment_score: float, inventory_data: dict = None) -> dict:
@@ -415,7 +441,7 @@ async def process_ticket(
     Uses Mistral LLM to extract intent, then fetches Shopify context and checks inventory.
     """
     try:
-        logger.info(f"Processing ticket: {request.ticket_id}")
+        logger.info("[Agentic] Processing ticket; ticket/customer identifiers omitted from logs.")
 
         from src.api.routes.tickets import _get_tenant_brand_ids
         brand_ids = await _get_tenant_brand_ids(tenant)
@@ -439,7 +465,8 @@ async def process_ticket(
         if extraction.get("intent") == "exchange" or "exchange" in extraction.get("requested_item", "").lower():
             inventory = await check_inventory(
                 extraction.get("requested_item", "T-Shirt"),
-                order_id
+                order_id,
+                brand_ids=brand_ids,
             )
 
         # Step 4: Generate recommendation
@@ -453,9 +480,11 @@ async def process_ticket(
             raw_extraction=extraction
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Process ticket error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Process ticket failed; error_type={type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Ticket processing failed") from e
 
 
 @router.get("/ticket/{ticket_id}")
@@ -483,7 +512,8 @@ async def get_ticket_analysis(ticket_id: str, tenant: TenantContext = Depends(ge
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Ticket analysis retrieval failed; error_type={type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Ticket analysis could not be retrieved") from e
 
 
 @router.get("/queue")
@@ -553,54 +583,31 @@ async def get_decision_queue(
         }
 
     except Exception as e:
-        logger.error(f"Error fetching queue: {e}")
+        logger.error(f"Error fetching ticket queue; error_type={type(e).__name__}")
         # Return demo tickets on error
         return {
             "tickets": [],
             "count": 0,
-            "error": str(e)
+            "error": "Ticket queue could not be loaded" 
         }
 
 
 @router.post("/execute-action")
-async def execute_action(request: ExecuteActionRequest):
+async def execute_action(
+    request: ExecuteActionRequest,
+    tenant: TenantContext = Depends(get_current_tenant),
+):
     """
-    Execute the approved action (Exchange, Store Credit, or Escalate).
+    Retired demo endpoint.
+
+    This legacy route previously returned success-shaped responses without
+    executing or persisting any Shopify action. Real actions must use the
+    tenant-scoped action approval endpoints.
     """
-    try:
-        logger.info(f"Executing action: {request.action_type} for {request.action_id}")
-
-        if request.action_type == "exchange":
-            # Create exchange order in Shopify
-            return {
-                "success": True,
-                "message": "Exchange order created in Shopify",
-                "action_id": request.action_id,
-                "shopify_action": "exchange_created"
-            }
-        elif request.action_type == "store_credit":
-            # Issue store credit
-            return {
-                "success": True,
-                "message": "Store credit issued to customer",
-                "action_id": request.action_id,
-                "shopify_action": "store_credit_issued"
-            }
-        elif request.action_type == "escalate":
-            # Escalate to human
-            return {
-                "success": True,
-                "message": "Ticket escalated to human agent",
-                "action_id": request.action_id,
-                "shopify_action": "escalated"
-            }
-        else:
-            raise HTTPException(status_code=400, detail="Invalid action type")
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(
+        status_code=410,
+        detail="This legacy demo endpoint is retired. Use the tenant-scoped action approval workflow.",
+    )
 
 
 @router.get("/health")

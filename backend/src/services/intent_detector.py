@@ -373,8 +373,9 @@ class IntentDetector:
                 exchange_target = str(exchange_target).strip()[:200] or None
 
             logger.info(
-                f"[Intent] LLM → {action_type} conf={confidence:.2f} order={order_id} "
-                f"exchange_target={exchange_target!r} tokens={usage['total_tokens']} latency_ms={usage['latency_ms']}"
+                f"[Intent] LLM classification action_type={action_type} "
+                f"confidence={confidence:.2f} tokens={usage['total_tokens']} "
+                f"latency_ms={usage['latency_ms']}; customer/order fields omitted."
             )
             return IntentResult(
                 action_type, order_id, raw_address, confidence, "llm",
@@ -385,7 +386,7 @@ class IntentDetector:
             if getattr(e, 'status_code', None) == 429 or "429" in str(e):
                 logger.warning("[Intent] Rate limited — keyword fallback")
             else:
-                logger.warning(f"[Intent] LLM failed ({e}) — keyword fallback")
+                logger.warning(f"[Intent] LLM failed; error_type={type(e).__name__} — keyword fallback")
             return _keyword_fallback(message)
 
     async def parse_address(self, raw_address: str) -> Optional[Dict[str, str]]:
@@ -420,7 +421,7 @@ class IntentDetector:
 
             # Require at least address1 + city to consider it parsed
             if not data.get("address1") or not data.get("city"):
-                logger.warning(f"[Intent] Address parse incomplete: {data}")
+                logger.warning("[Intent] Address parse incomplete; supplied address content omitted from logs.")
                 return None
 
             structured = {
@@ -431,11 +432,11 @@ class IntentDetector:
                 "zip": str(data.get("zip", "")).strip(),
                 "country": str(data.get("country", "US")).strip() or "US",
             }
-            logger.info(f"[Intent] Address parsed: {structured}")
+            logger.info("[Intent] Address parsed successfully; address fields omitted from logs.")
             return structured
 
         except Exception as e:
-            logger.warning(f"[Intent] Address parse failed ({e})")
+            logger.warning(f"[Intent] Address parse failed; error_type={type(e).__name__}")
             return None
 
 

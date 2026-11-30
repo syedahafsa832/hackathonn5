@@ -359,3 +359,25 @@ async def test_retry_aborts_send_if_human_replied_during_regeneration():
     assert result["outcome"] == "cancelled"
     assert result["reason"] == "already_responded_during_retry"
     send_mock.assert_not_awaited()
+
+
+def test_retry_records_store_only_safe_error_categories():
+    with patch("src.services.provider_retry_service.supabase_insert", return_value={"id": "row-1"}) as mock_insert:
+        prs.enqueue_retry(
+            "ticket-1",
+            "brand-1",
+            [{"label": "primary", "reason": "rate_limited"}],
+            "provider said: customer@example.com raw payload",
+        )
+    assert mock_insert.call_args.args[1]["last_error"] == "provider_outage_retryable"
+
+    row = {"id": "row-2", "ticket_id": "ticket-2", "retry_count": 0, "max_retries": 6, "outage_tier": "retryable"}
+    with patch("src.services.provider_retry_service.supabase_update") as mock_update:
+        prs.reschedule_or_exhaust(row, "raw exception with customer@example.com")
+    assert mock_update.call_args.args[2]["last_error"] == "provider_retry_pending"
+
+
+def test_cancelled_retry_records_use_only_known_reason_codes():
+    with patch("src.services.provider_retry_service.supabase_update") as mock_update:
+        prs.mark_cancelled("row-1", "raw exception with customer@example.com")
+    assert mock_update.call_args.args[2]["last_error"] == "cancelled"
