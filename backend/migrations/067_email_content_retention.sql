@@ -27,7 +27,8 @@ WHERE escalation_reason ILIKE 'System error:%';
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 
 GRANT USAGE ON SCHEMA cron TO postgres;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA cron TO postgres;
+-- Supabase manages the postgres role's access to cron.job and cron.job_run_details.
+-- Do not grant all table privileges here; that would undo Supabase's restricted cron permissions.
 
 ALTER TABLE public.system_settings
     ALTER COLUMN data_retention_days SET DEFAULT 90;
