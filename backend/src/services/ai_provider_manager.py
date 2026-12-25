@@ -19,6 +19,7 @@ import os
 import time
 import asyncio
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
@@ -26,7 +27,7 @@ from openai import OpenAI
 
 from .mistral_limiter import call_with_limit
 from .admin_alert_service import notify_provider_exhausted, notify_provider_recovered
-from src.lib.supabase_client import supabase_get_setting, supabase_set_setting
+from src.lib.supabase_client import supabase_get_setting, supabase_set_setting, supabase_insert
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,52 @@ DEFAULT_EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "mistral-embed")
 # requests past the frontend's 35s timeout before the graceful
 # provider_outage fallback ever got a chance to run.
 EMBEDDING_TIMEOUT_SECONDS = 8.0
+
+
+# USD per million (input, output) tokens, from each provider's public price
+# list. Add or correct entries with AI_PRICES="model=in/out,model2=in/out".
+# A model with no known price is logged with a NULL cost rather than a guess.
+_MODEL_PRICES = {
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast": (0.293, 2.253),
+    "@cf/meta/llama-3.1-8b-instruct-fp8-fast": (0.045, 0.384),
+}
+
+
+def estimate_cost_usd(model: str, prompt_tokens: Optional[int], completion_tokens: Optional[int]) -> Optional[float]:
+    prices = dict(_MODEL_PRICES)
+    for entry in os.getenv("AI_PRICES", "").split(","):
+        try:
+            name, pair = entry.strip().split("=")
+            prices[name] = tuple(float(x) for x in pair.split("/"))
+        except ValueError:
+            continue
+    if model not in prices or prompt_tokens is None or completion_tokens is None:
+        return None
+    price_in, price_out = prices[model]
+    return round((prompt_tokens * price_in + completion_tokens * price_out) / 1_000_000, 6)
+
+
+def record_ai_cost(tenant_id: Optional[str], purpose: str, usage: Dict[str, Any]) -> None:
+    """Log one successful model call. Off the request path and never raises."""
+    row = {
+        "tenant_id": tenant_id,
+        "purpose": purpose,
+        "provider": usage.get("provider"),
+        "model": usage.get("model"),
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "estimated_cost_usd": estimate_cost_usd(
+            usage.get("model"), usage.get("prompt_tokens"), usage.get("completion_tokens")
+        ),
+    }
+
+    def write():
+        try:
+            supabase_insert("ai_usage_costs", row)
+        except Exception as e:
+            logger.warning(f"[AI_COST] not recorded: {type(e).__name__}")
+
+    threading.Thread(target=write, daemon=True).start()
 
 
 @dataclass
@@ -288,6 +335,7 @@ class AIProviderManager:
         log_context: str = "",
         tenant_id: Optional[str] = None,
         allow_deepseek_fallback: bool = True,
+        purpose: str = "support",
     ):
         """
         Tries each configured provider in order (same messages/temperature/RAG
@@ -440,6 +488,7 @@ class AIProviderManager:
                 # outage - the very next request after it clears - still
                 # closes out the incident promptly.
                 await asyncio.to_thread(notify_provider_recovered, service="chat_completion")
+                record_ai_cost(tenant_id, purpose, usage)
                 return response, provider.label, provider.model, usage
 
             is_last = i == len(self._providers) - 1
@@ -521,6 +570,7 @@ class AIProviderManager:
                         "model": deepseek_provider.model,
                     }
                     await asyncio.to_thread(notify_provider_recovered, service="chat_completion")
+                    record_ai_cost(tenant_id, purpose, usage)
                     return response, deepseek_provider.label, deepseek_provider.model, usage
 
         elapsed_total = time.monotonic() - call_start

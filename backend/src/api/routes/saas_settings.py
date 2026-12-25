@@ -321,7 +321,7 @@ async def update_account_settings(
             if not updated:
                 supabase_insert("system_settings", {
                     "store_id": DEFAULT_STORE,
-                    "ai_mode": "active",
+                    "ai_mode": "supervised",
                     "confidence_threshold": confidence_threshold / 100.0,
                 })
         except Exception as e:

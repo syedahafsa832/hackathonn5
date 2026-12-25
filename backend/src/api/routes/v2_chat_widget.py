@@ -176,7 +176,10 @@ def _build_history_context(messages: list, agent_name: str = "Luna") -> str:
     lines = ["[CHAT HISTORY — earlier in this conversation:]"]
     for m in recent:
         role = "Customer" if m.get("direction") == "inbound" else agent_name
-        lines.append(f"{role}: {m.get('body', '')}")
+        body = str(m.get('body', ''))
+        if len(body) > 600:  # keeps prompts small; the gist is in the opening
+            body = body[:600] + "…"
+        lines.append(f"{role}: {body}")
     lines.append("[END CHAT HISTORY]")
     return "\n".join(lines)
 

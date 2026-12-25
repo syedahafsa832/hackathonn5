@@ -493,7 +493,7 @@ function StepGoLive({ brandId, shopifyConnected, gmailConnected, onFinish }) {
   const loadStatus = () => {
     setLoading(true);
     client.get('/api/ai-mode', { params: { store_id: brandId } })
-      .then(res => setLive(res.data?.mode === 'autopilot'))
+      .then(res => setLive(['supervised', 'autopilot', 'active'].includes(res.data?.mode)))
       .catch(() => setError('Could not check activation status.'))
       .finally(() => setLoading(false));
   };
@@ -502,13 +502,13 @@ function StepGoLive({ brandId, shopifyConnected, gmailConnected, onFinish }) {
 
   const handleGoLive = async () => {
     if (!window.confirm(
-      "Go live now? tResolv will start reading and replying to real customer emails and chats. " +
-      "Refunds, cancellations, and address changes will still wait for your approval."
+      "Go live in Supervised mode? Luna will draft replies to real customer emails and chats, " +
+      "and nothing is sent until you approve it. You can change this later in Settings."
     )) return;
     setActivating(true);
     setError('');
     try {
-      await client.patch('/api/ai-mode', { mode: 'active', store_id: brandId });
+      await client.patch('/api/ai-mode', { mode: 'supervised', store_id: brandId });
       setLive(true);
     } catch (err) {
       setError(extractErrorMessage(err, 'Could not activate tResolv. Please try again.'));

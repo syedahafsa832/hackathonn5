@@ -91,7 +91,7 @@ export default function Dashboard() {
           .then(r => setKnowledgeImported((r.data?.sources || []).some(s => s.status === 'completed')))
           .catch(() => {});
         client.get('/api/ai-mode', { params: { store_id: brand.id } })
-          .then(r => setIsLive(r.data?.mode === 'autopilot'))
+          .then(r => setIsLive(['supervised', 'autopilot', 'active'].includes(r.data?.mode)))
           .catch(() => setIsLive(false));
       }
     }).catch(() => {
