@@ -16,6 +16,12 @@ function formatTime(iso) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (localStorage.getItem('after_auth') !== '/upgrade') return;
+    localStorage.removeItem('after_auth');
+    navigate('/upgrade');
+  }, [navigate]);
   const { data: stats, isLoading: statsLoading, isError: statsError, refetch: refetchStats } = useStats();
   const { data: conversations, isLoading: convsLoading, refetch: refetchConvs } = useConversations('active');
   const { notify, requestPermission, hasBeenAsked, isSupported } = useNotifications();

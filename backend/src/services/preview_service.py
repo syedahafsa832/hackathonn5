@@ -232,7 +232,8 @@ def read_store(url: str) -> Tuple[str, List[Dict[str, str]]]:
             parser = _Text()
             parser.feed(body)
             text = " ".join(parser.chunks) if content_type == "text/html" else body
-            title, shown = parser.title or urlsplit(page_url).path, page_url
+            fallback = urlsplit(page_url).path.rstrip("/").split("/")[-1].replace("-", " ").capitalize()
+            title, shown = parser.title or fallback or "Home page", page_url
         text = text[:PAGE_TEXT_CHARS].strip()
         digest = hashlib.sha256(text.encode()).hexdigest()
         if len(text) >= 80 and digest not in seen_text:

@@ -28,7 +28,11 @@ import Sandbox from './pages/Sandbox';
 function ProtectedRoute({ children }) {
   const token = localStorage.getItem('resolv_token');
   const location = useLocation();
-  if (!token) return <Navigate to="/login" replace />;
+  if (!token) {
+    // Someone arriving to subscribe: bring them back after signing in.
+    if (location.pathname === '/upgrade') localStorage.setItem('after_auth', '/upgrade');
+    return <Navigate to="/login" replace />;
+  }
   return (
     <Layout>
       {/* key resets the boundary when navigating to a different page/ticket
