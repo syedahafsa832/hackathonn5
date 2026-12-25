@@ -18,6 +18,10 @@ _PRODUCTION_ORIGIN = "https://app.tresolv.online"
 # fixed origin onto every route.
 WIDGET_PATH_PREFIX = "/api/v2/widget/"
 
+# The public interview preview is called from the marketing website.
+PREVIEW_PATH_PREFIX = "/api/v2/preview/"
+_MARKETING_ORIGINS = ["https://www.tresolv.online", "https://tresolv.online", "http://localhost:3000"]
+
 
 def _get_allowed_origins() -> list[str]:
     """Origins allowed to reach the dashboard/admin API (everything except
@@ -72,9 +76,16 @@ class _PathAwareCORSMiddleware:
             allow_methods=["*"], allow_headers=["*"],
         )
 
+        self._preview_cors = CORSMiddleware(
+            app, allow_origins=sorted({*_MARKETING_ORIGINS, *_get_allowed_origins()}),
+            allow_credentials=False, allow_methods=["POST"], allow_headers=["content-type"],
+        )
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"].startswith(WIDGET_PATH_PREFIX):
             await self._widget_cors(scope, receive, send)
+        elif scope["type"] == "http" and scope["path"].startswith(PREVIEW_PATH_PREFIX):
+            await self._preview_cors(scope, receive, send)
         else:
             await self._dashboard_cors(scope, receive, send)
 
