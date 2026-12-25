@@ -20,9 +20,7 @@ def test_orders_by_email_never_uses_an_address_from_the_message_text():
 
 
 def _lookup(order, email="a@b.co"):
-    response = MagicMock(status_code=200)
-    response.json.return_value = {"orders": [order]}
-    with patch("requests.get", return_value=response):
+    with patch("src.services.tools.shopify_graphql.call", return_value={"orders": [order]}):
         return asyncio.new_event_loop().run_until_complete(V3Tools().get_order_status(
             "1001", shop_domain="x.myshopify.com", access_token="t", customer_email=email))
 

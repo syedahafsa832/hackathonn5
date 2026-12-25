@@ -9,6 +9,7 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime, timedelta, timezone
 import requests
 import uuid as uuid_lib
+from src.services import shopify_graphql
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 from src.config import SHOPIFY_API_VERSION
 from src.services.policy_evidence import verify_time_window
@@ -167,21 +168,8 @@ class ActionsManager:
             logger.error("[ActionsManager] No legacy Shopify credentials — set SHOPIFY_SHOP_NAME + SHOPIFY_ACCESS_TOKEN or connect a brand")
             return None
 
-        url = f"https://{self._legacy_shop_name}.myshopify.com/admin/api/{self.api_version}/{endpoint}"
-        headers = {
-            "X-Shopify-Access-Token": self._legacy_token,
-            "Content-Type": "application/json"
-        }
-
-        logger.info(f"[Shopify API] GET {endpoint}")
-
         try:
-            resp = requests.get(url, headers=headers, params=params)
-            logger.info(f"[Shopify API] Response: {resp.status_code}")
-            if resp.status_code == 200:
-                return resp.json()
-            logger.error(f"Shopify API error: {resp.status_code} - {resp.text}")
-            return None
+            return shopify_graphql.call(self._legacy_shop_name, self._legacy_token, "GET", endpoint, params)
         except Exception as e:
             logger.error(f"Shopify request failed: {e}")
             return None
@@ -1257,17 +1245,10 @@ async def _execute_refund(action: Dict) -> Dict[str, Any]:
 
         shop_name = os.getenv("SHOPIFY_SHOP_NAME")
         shopify_token = os.getenv("SHOPIFY_ACCESS_TOKEN")
-        api_version = SHOPIFY_API_VERSION
 
         if not shop_name or not shopify_token:
             logger.error("[PendingActions] Legacy Shopify env vars not set — cannot execute refund")
             return {"success": False, "error": "Shopify not configured for legacy action path."}
-
-        url = f"https://{shop_name}.myshopify.com/admin/api/{api_version}/orders/{shopify_order_id}/refunds.json"
-        headers = {
-            "X-Shopify-Access-Token": shopify_token,
-            "Content-Type": "application/json"
-        }
 
         # Calculate refund amount from order
         refund_amount = order_data.get("total_price", "0")
@@ -1285,14 +1266,11 @@ async def _execute_refund(action: Dict) -> Dict[str, Any]:
             }
         }
 
-        resp = requests.post(url, headers=headers, json=refund_data)
-
-        if resp.status_code in [200, 201]:
-            logger.info(f"[PendingActions] Refund executed for order {order_id}")
-            return {"success": True, "refund_id": resp.json().get("refund", {}).get("id")}
-        else:
-            logger.error(f"[PendingActions] Refund failed: {resp.text}")
-            return {"success": False, "error": f"Shopify refund failed: {resp.text}"}
+        refund_data["refund"]["transactions"][0]["gateway"] = order_data.get("gateway") or "manual"
+        result = shopify_graphql.call(shop_name, shopify_token, "POST",
+                                      f"orders/{shopify_order_id}/refunds.json", payload=refund_data)
+        logger.info(f"[PendingActions] Refund executed for order {order_id}")
+        return {"success": True, "refund_id": result["refund"]["id"]}
 
     except Exception as e:
         logger.error(f"[PendingActions] Refund execution error: {e}")
@@ -1319,19 +1297,12 @@ async def _execute_exchange(action: Dict) -> Dict[str, Any]:
 
         shop_name = os.getenv("SHOPIFY_SHOP_NAME")
         shopify_token = os.getenv("SHOPIFY_ACCESS_TOKEN")
-        api_version = SHOPIFY_API_VERSION
 
         if not shop_name or not shopify_token:
             logger.error("[PendingActions] Legacy Shopify env vars not set — cannot execute exchange")
             return {"success": False, "error": "Shopify not configured for legacy action path."}
 
         # Create draft order for exchange
-        url = f"https://{shop_name}.myshopify.com/admin/api/{api_version}/draft_orders.json"
-        headers = {
-            "X-Shopify-Access-Token": shopify_token,
-            "Content-Type": "application/json"
-        }
-
         draft_order = {
             "draft_order": {
                 "email": customer_email,
@@ -1345,19 +1316,14 @@ async def _execute_exchange(action: Dict) -> Dict[str, Any]:
             }
         }
 
-        resp = requests.post(url, headers=headers, json=draft_order)
-
-        if resp.status_code in [200, 201]:
-            draft_order_id = resp.json().get("draft_order", {}).get("id")
-            logger.info(f"[PendingActions] Exchange draft order created: {draft_order_id}")
-            return {
-                "success": True,
-                "draft_order_id": draft_order_id,
-                "message": "Exchange order created. Customer will receive invoice."
-            }
-        else:
-            logger.error(f"[PendingActions] Exchange creation failed: {resp.text}")
-            return {"success": False, "error": f"Shopify exchange failed: {resp.text}"}
+        result = shopify_graphql.call(shop_name, shopify_token, "POST", "draft_orders.json", payload=draft_order)
+        draft_order_id = result["draft_order"]["id"]
+        logger.info(f"[PendingActions] Exchange draft order created: {draft_order_id}")
+        return {
+            "success": True,
+            "draft_order_id": draft_order_id,
+            "message": "Exchange order created. Customer will receive invoice."
+        }
 
     except Exception as e:
         logger.error(f"[PendingActions] Exchange execution error: {e}")

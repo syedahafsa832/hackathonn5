@@ -132,7 +132,7 @@ def verify_callback_hmac(params: list, client_secret: str) -> bool:
 
 
 def default_scopes() -> str:
-    return os.getenv("SHOPIFY_SCOPES", "read_products,read_content,read_orders,write_orders,write_draft_orders")
+    return os.getenv("SHOPIFY_SCOPES", "read_products,read_inventory,read_content,read_legal_policies,read_orders,write_orders,write_draft_orders")
 
 
 def get_authorize_url(brand_id: str, shop: str, return_to: str = "onboarding") -> str:

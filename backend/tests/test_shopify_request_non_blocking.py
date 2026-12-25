@@ -59,17 +59,17 @@ def _fast_select(table, params):
 
 def _slow_requests_get(*args, **kwargs):
     time.sleep(SLOW_CALL_SECONDS)
-    return _fake_response(200, {"order": {"id": 1}})
+    return _fake_response(200, {"data": {"shop": {"name": "S"}}})
 
 
 @pytest.mark.asyncio
 async def test_slow_shopify_request_does_not_block_concurrent_ticket_read():
     client = ShopifyClient("test-shop.myshopify.com", "fake-token")
 
-    with patch("src.services.shopify_service.requests.get", side_effect=_slow_requests_get), \
+    with patch("src.services.shopify_graphql.requests.post", side_effect=_slow_requests_get), \
          patch("src.services.supabase_service.supabase_select", side_effect=_fast_select):
 
-        slow_task = asyncio.create_task(client._request("GET", "orders/1.json"))
+        slow_task = asyncio.create_task(client._request("GET", "shop.json"))
         await asyncio.sleep(0.05)  # let the slow call actually enter its thread first
 
         fast_start = time.monotonic()
@@ -83,7 +83,7 @@ async def test_slow_shopify_request_does_not_block_concurrent_ticket_read():
         )
 
         result = await slow_task
-        assert result == {"success": True, "data": {"order": {"id": 1}}}
+        assert result["success"] and result["data"]["shop"]["name"] == "S"
 
 
 # ---------------------------------------------------------------------------
@@ -93,15 +93,15 @@ async def test_slow_shopify_request_does_not_block_concurrent_ticket_read():
 @pytest.mark.asyncio
 async def test_shopify_request_success_returns_expected_data():
     client = ShopifyClient("test-shop.myshopify.com", "fake-token")
-    with patch("src.services.shopify_service.requests.get", return_value=_fake_response(200, {"a": 1})):
+    with patch("src.services.shopify_graphql.requests.post", return_value=_fake_response(200, {"data": {"shop": {"name": "A"}}})):
         result = await client._request("GET", "shop.json")
-    assert result == {"success": True, "data": {"a": 1}}
+    assert result["success"] and result["data"]["shop"]["name"] == "A"
 
 
 @pytest.mark.asyncio
 async def test_shopify_request_exception_propagates():
     client = ShopifyClient("test-shop.myshopify.com", "fake-token")
-    with patch("src.services.shopify_service.requests.get", return_value=_fake_response(401, {}, "unauthorized")):
+    with patch("src.services.shopify_graphql.requests.post", return_value=_fake_response(401, {}, "unauthorized")):
         with pytest.raises(ShopifyError) as exc_info:
             await client._request("GET", "shop.json")
     assert exc_info.value.error_code == ShopifyErrorCode.INVALID_TOKEN
@@ -115,11 +115,11 @@ async def test_shopify_rate_limit_retry_behavior_preserved():
     keep this specific behavior-check fast — the real-sleep responsiveness
     claim is proven separately above."""
     client = ShopifyClient("test-shop.myshopify.com", "fake-token")
-    responses = [_fake_response(429, {}, "rate limited"), _fake_response(200, {"ok": True})]
+    responses = [_fake_response(429, {}, "rate limited"), _fake_response(200, {"data": {"shop": {"name": "B"}}})]
 
-    with patch("src.services.shopify_service.requests.get", side_effect=responses), \
+    with patch("src.services.shopify_graphql.requests.post", side_effect=responses), \
          patch("src.services.shopify_service.time.sleep") as mock_sleep:
         result = await client._request("GET", "shop.json")
 
-    assert result == {"success": True, "data": {"ok": True}}
+    assert result["success"] and result["data"]["shop"]["name"] == "B"
     mock_sleep.assert_called_once_with(1)  # 2**0 backoff on the first retry

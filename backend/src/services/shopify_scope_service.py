@@ -16,9 +16,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import requests
 
 from src.lib.supabase_client import supabase_update
+from src.services import shopify_graphql
 from src.services.shopify_service import ShopifyClient
 
 logger = logging.getLogger(__name__)
@@ -71,11 +71,7 @@ async def fetch_granted_scopes(client: ShopifyClient) -> List[str]:
     under /admin/api/{version}/ like every other Admin REST call, so it
     can't go through ShopifyClient._request()'s base_url."""
     import asyncio
-    url = f"https://{client.shop_domain}/admin/oauth/access_scopes.json"
-    resp = await asyncio.to_thread(requests.get, url, headers=client.headers, timeout=20)
-    resp.raise_for_status()
-    scopes = resp.json().get("access_scopes", [])
-    return sorted(s["handle"] for s in scopes if s.get("handle"))
+    return await asyncio.to_thread(shopify_graphql.access_scopes, client.shop_domain, client.access_token)
 
 
 async def fetch_app_name(client: ShopifyClient) -> Optional[str]:
@@ -83,11 +79,11 @@ async def fetch_app_name(client: ShopifyClient) -> Optional[str]:
     actually issued the token in use, for the connection health page."""
     import asyncio
     try:
-        result = await asyncio.to_thread(
-            client._request, "POST", "graphql.json",
-            {"query": "{ currentAppInstallation { app { title } } }"},
+        data = await asyncio.to_thread(
+            shopify_graphql.execute, client.shop_domain, client.access_token,
+            "{ currentAppInstallation { app { title } } }",
         )
-        return (result.get("data") or {}).get("currentAppInstallation", {}).get("app", {}).get("title")
+        return (data.get("currentAppInstallation") or {}).get("app", {}).get("title")
     except Exception as e:
         logger.warning(f"[ShopifyScopes] Could not fetch app name: {e}")
         return None
@@ -120,8 +116,8 @@ async def check_and_store_scopes(brand_id: str, client: ShopifyClient) -> Dict[s
         })
         clear_blocked(brand_id)
         return {"granted_scopes": granted, "app_name": app_name, "checked_at": checked_at, "error": None}
-    except requests.HTTPError as e:
-        status_code = e.response.status_code if e.response is not None else None
+    except shopify_graphql.ShopifyAPIError as e:
+        status_code = e.status
         reason = "unauthorized" if status_code in (401, 403) else "unreachable"
         logger.warning(f"[ShopifyScopes] Could not check scopes for brand {brand_id} (HTTP {status_code}): {e}")
         return {"granted_scopes": None, "app_name": None, "checked_at": None, "error": reason}

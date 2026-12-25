@@ -10,6 +10,9 @@ import time
 import asyncio
 import logging
 import requests
+from types import SimpleNamespace
+
+from src.services import shopify_graphql
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
 from enum import Enum
@@ -299,24 +302,23 @@ class ShopifyClient:
         retry_count: int = 0
     ) -> Dict[str, Any]:
         """Make authenticated request to Shopify with retry logic."""
-        url = f"{self.base_url}/{endpoint}"
         max_retries = 3
 
         logger.info(f"[Shopify] API request started; method={method}")
 
         try:
-            if method == "GET":
-                resp = requests.get(url, headers=self.headers, params=params, timeout=30)
-            elif method == "POST":
-                resp = requests.post(url, headers=self.headers, json=data, timeout=30)
-            elif method == "PUT":
-                resp = requests.put(url, headers=self.headers, json=data, timeout=30)
-            elif method == "DELETE":
-                resp = requests.delete(url, headers=self.headers, timeout=30)
-            else:
-                raise ShopifyError(f"Unsupported HTTP method: {method}")
-
-            return self._handle_response(resp, endpoint)
+            try:
+                if endpoint == "graphql.json":
+                    body = data or {}
+                    return {"success": True, "data": {"data": shopify_graphql.execute(
+                        self.shop_domain, self.access_token, body.get("query", ""), body.get("variables"))}}
+                return {"success": True, "data": shopify_graphql.call(
+                    self.shop_domain, self.access_token, method, endpoint, params, data)}
+            except shopify_graphql.ShopifyAPIError as error:
+                # One place turns a failed call into the merchant-facing wording.
+                return self._handle_response(SimpleNamespace(
+                    headers={}, status_code=error.status, text=str(error),
+                    json=lambda: {"errors": str(error)}), endpoint)
 
         except ShopifyError as e:
             # Retry on rate limit

@@ -253,7 +253,7 @@ class TestShopifyHealth:
 
         with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
              patch("src.api.routes.v2_brands.shopify_import_service._get_client_for_brand", return_value=fake_client), \
-             patch("src.services.shopify_scope_service.requests.get", side_effect=Exception("connection reset")):
+             patch("src.services.shopify_graphql.access_scopes", side_effect=Exception("connection reset")):
             resp = client.get(f"/api/v2/brands/{BRAND_ID}/shopify/health", headers=_auth_header())
 
         assert resp.status_code == 200, resp.text
@@ -277,7 +277,7 @@ class TestCheckAndStoreScopes:
         bad_client.shop_domain = "does-not-exist.myshopify.com"
         bad_client.headers = {}
 
-        with patch("src.services.shopify_scope_service.requests.get", side_effect=Exception("DNS failure")):
+        with patch("src.services.shopify_graphql.access_scopes", side_effect=Exception("DNS failure")):
             result = await scope_mod.check_and_store_scopes(BRAND_ID, bad_client)
 
         assert result == {"granted_scopes": None, "app_name": None, "checked_at": None, "error": "unreachable"}
@@ -293,7 +293,7 @@ class TestCheckAndStoreScopes:
         fake_resp.json.return_value = {"access_scopes": [{"handle": "read_products"}, {"handle": "read_orders"}]}
         fake_resp.raise_for_status.return_value = None
 
-        with patch("src.services.shopify_scope_service.requests.get", return_value=fake_resp), \
+        with patch("src.services.shopify_graphql.access_scopes", return_value=["read_orders", "read_products"]), \
              patch("src.services.shopify_scope_service.supabase_update") as mock_update, \
              patch.object(scope_mod, "fetch_app_name", new=AsyncMock(return_value="lastcustomersupport")):
             result = await scope_mod.check_and_store_scopes(BRAND_ID, ok_client)

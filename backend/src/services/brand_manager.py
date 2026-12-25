@@ -10,6 +10,7 @@ import requests
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
 
+from src.services import shopify_graphql
 from src.lib.shop_domain import normalize_shop_domain
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 from src.services.shopify_service import encrypt_token as _encrypt, decrypt_token as _decrypt
@@ -238,35 +239,23 @@ class BrandManager:
         Only the token the caller supplied is ever sent, and only to a myshopify.com host.
         """
         try:
-            api_version = SHOPIFY_API_VERSION
-            url = f"https://{normalize_shop_domain(shop_name)}/admin/api/{api_version}/shop.json"
-            headers = {
-                "X-Shopify-Access-Token": access_token,
-                "Content-Type": "application/json"
-            }
-
-            resp = requests.get(url, headers=headers, timeout=10)
-
-            if resp.status_code == 200:
-                shop_data = resp.json().get("shop", {})
+            try:
+                shop_data = shopify_graphql.call(shop_name, access_token, "GET", "shop.json")["shop"]
+            except shopify_graphql.ShopifyAPIError as error:
+                # Detail goes to our logs; the merchant gets the sanitized message.
+                logger.error(f"[BrandManager] Shopify validation failed: {error.status} - {error}")
                 if return_details:
-                    return {
-                        "success": True,
-                        "shop_name": shop_data.get("name"),
-                        "shop_domain": shop_data.get("domain"),
-                        "plan": shop_data.get("plan_name"),
-                        "currency": shop_data.get("currency")
-                    }
-                return True
-            else:
-                # Full status/body still goes to our own logs for debugging -
-                # only the merchant-facing message below is sanitized. A
-                # non-technical merchant seeing "API error: 401" (the old
-                # behavior) has no idea what to do about it.
-                logger.error(f"[BrandManager] Shopify validation failed: {resp.status_code} - {resp.text}")
-                if return_details:
-                    return {"success": False, "error": _shopify_connection_error_message(resp.status_code)}
+                    return {"success": False, "error": _shopify_connection_error_message(error.status)}
                 return False
+            if return_details:
+                return {
+                    "success": True,
+                    "shop_name": shop_data.get("name"),
+                    "shop_domain": shop_data.get("domain"),
+                    "plan": shop_data.get("plan_name"),
+                    "currency": shop_data.get("currency")
+                }
+            return True
 
         except Exception as e:
             logger.error(f"[BrandManager] Shopify validation error: {e}")
@@ -301,26 +290,16 @@ class BrandShopifyClient:
 
     def _request(self, method: str, endpoint: str, data: dict = None) -> Dict[str, Any]:
         """Make authenticated request to Shopify."""
-        url = f"{self.base_url}/{endpoint}"
         logger.info(f"[Shopify:{self.shop_name}] {method} {endpoint}")
 
         try:
-            if method == "GET":
-                resp = requests.get(url, headers=self.headers, params=data, timeout=30)
-            elif method == "POST":
-                resp = requests.post(url, headers=self.headers, json=data, timeout=30)
-            elif method == "PUT":
-                resp = requests.put(url, headers=self.headers, json=data, timeout=30)
-            else:
-                return {"success": False, "error": f"Unsupported method: {method}"}
-
-            logger.info(f"[Shopify:{self.shop_name}] Response: {resp.status_code}")
-
-            if resp.status_code in [200, 201]:
-                return {"success": True, "data": resp.json()}
-            else:
-                return {"success": False, "error": resp.text, "status_code": resp.status_code}
-
+            token = self.headers.get("X-Shopify-Access-Token")
+            params, payload = (data, None) if method == "GET" else (None, data)
+            return {"success": True, "data": shopify_graphql.call(
+                self.shop_name, token, method, endpoint, params, payload)}
+        except shopify_graphql.ShopifyAPIError as e:
+            logger.warning(f"[Shopify:{self.shop_name}] Response: {e.status}")
+            return {"success": False, "error": str(e), "status_code": e.status}
         except Exception as e:
             logger.error(f"[Shopify:{self.shop_name}] Request failed: {e}")
             return {"success": False, "error": str(e)}

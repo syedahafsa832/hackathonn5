@@ -160,7 +160,7 @@ class TestImportPolicies:
         with patch.object(import_mod.brand_knowledge_service, "upload_text", new=AsyncMock()) as mock_upload:
             result = await import_mod._import_policies(client, "brand-1")
 
-        assert result["scope_error"] == "read_content"
+        assert result["scope_error"] == "read_legal_policies"
         mock_upload.assert_not_awaited()
 
 
@@ -183,7 +183,7 @@ class TestImportProducts:
         fake_resp.headers = {}
         client.shop_domain = "test.myshopify.com"
 
-        with patch.object(import_mod.requests, "get", return_value=fake_resp), \
+        with patch.object(import_mod.shopify_graphql, "call", return_value=fake_resp.json.return_value), \
              patch.object(import_mod.brand_knowledge_service, "upload_text", new=AsyncMock(return_value={"success": True})) as mock_upload:
             result = await import_mod._import_products(client, "brand-1")
 
@@ -209,7 +209,7 @@ class TestImportProducts:
         ]}
         fake_resp.headers = {}
 
-        with patch.object(import_mod.requests, "get", return_value=fake_resp), \
+        with patch.object(import_mod.shopify_graphql, "call", return_value=fake_resp.json.return_value), \
              patch.object(import_mod.brand_knowledge_service, "upload_text", new=AsyncMock(return_value={"success": True})) as mock_upload:
             await import_mod._import_products(client, "brand-1")
 
