@@ -147,3 +147,23 @@ def test_forged_compliance_webhook_is_rejected():
     assert resp.status_code == 401
     update.assert_not_called()
     insert.assert_not_called()
+
+
+def test_previous_secret_is_accepted_only_during_rotation(monkeypatch):
+    body = b"{}"
+    old = base64.b64encode(hmac.new(b"old-secret", body, hashlib.sha256).digest()).decode()
+    assert not webhooks._verify_app_webhook(body, old)
+    monkeypatch.setenv("SHOPIFY_CLIENT_SECRET_PREVIOUS", "old-secret")
+    assert webhooks._verify_app_webhook(body, old)
+    params = [("shop", "mybrand.myshopify.com")]
+    sig = hmac.new(b"old-secret", b"shop=mybrand.myshopify.com", hashlib.sha256).hexdigest()
+    assert shopify_oauth.verify_callback_hmac(params + [("hmac", sig)], SECRET)
+
+
+def test_refresh_all_skips_legacy_tokens_and_reports_failures():
+    rows = [{"id": "a", "shopify_refresh_token": "r"}, {"id": "b", "shopify_refresh_token": "r"}, {"id": "c"}]
+    with patch.object(shopify_tokens, "supabase_select", return_value=rows), \
+         patch.object(shopify_tokens, "_refresh", side_effect=["token", ""]) as refresh:
+        assert shopify_tokens.refresh_all() == (1, ["b"])
+    assert refresh.call_count == 2
+

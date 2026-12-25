@@ -73,6 +73,20 @@ def access_token_for(brand: Optional[dict]) -> str:
         return _refresh(current)
 
 
+def refresh_all() -> tuple:
+    """Refresh every connected store now, e.g. before revoking an old client
+    secret. Returns (refreshed, failed_brand_ids)."""
+    refreshed, failed = 0, []
+    for brand in supabase_select("brands", {"shopify_connected": "eq.true"}) or []:
+        if not brand.get("shopify_refresh_token"):
+            continue  # legacy token: the merchant has to reconnect
+        if _refresh(brand):
+            refreshed += 1
+        else:
+            failed.append(brand["id"])
+    return refreshed, failed
+
+
 def _refresh(brand: dict) -> str:
     brand_id = brand["id"]
     old_refresh = brand["shopify_refresh_token"]

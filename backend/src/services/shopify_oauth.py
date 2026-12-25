@@ -113,14 +113,22 @@ def consume_state(nonce: str) -> bool:
         return False
 
 
+def signing_secrets(current: str) -> list:
+    """The current secret, plus the previous one while a rotation is in progress.
+    Shopify keeps signing with the oldest unrevoked secret until it is revoked."""
+    return [s for s in (current, os.getenv("SHOPIFY_CLIENT_SECRET_PREVIOUS")) if s]
+
+
 def verify_callback_hmac(params: list, client_secret: str) -> bool:
     """Shopify signs every callback query string with the app's client secret."""
     received = next((v for k, v in params if k == "hmac"), None)
     if not received or not client_secret:
         return False
     message = "&".join(f"{k}={v}" for k, v in sorted(params) if k not in ("hmac", "signature"))
-    expected = hmac.new(client_secret.encode(), message.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected.encode(), received.encode())
+    return any(
+        hmac.compare_digest(hmac.new(s.encode(), message.encode(), hashlib.sha256).hexdigest().encode(), received.encode())
+        for s in signing_secrets(client_secret)
+    )
 
 
 def default_scopes() -> str:

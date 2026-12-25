@@ -7,6 +7,7 @@ import os
 from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
 from src.lib.shop_domain import normalize_shop_domain
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
+from src.services.shopify_oauth import signing_secrets
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["webhooks"])
@@ -126,8 +127,10 @@ def _verify_app_webhook(data: bytes, hmac_header: str) -> bool:
     secret = os.getenv("SHOPIFY_CLIENT_SECRET") or SHOPIFY_WEBHOOK_SECRET
     if not secret or not hmac_header:
         return False
-    digest = base64.b64encode(hmac.new(secret.encode("utf-8"), data, hashlib.sha256).digest())
-    return hmac.compare_digest(digest, hmac_header.encode())
+    return any(
+        hmac.compare_digest(base64.b64encode(hmac.new(s.encode("utf-8"), data, hashlib.sha256).digest()), hmac_header.encode())
+        for s in signing_secrets(secret)
+    )
 
 
 def _disconnect_shop(shop_domain: str) -> None:
