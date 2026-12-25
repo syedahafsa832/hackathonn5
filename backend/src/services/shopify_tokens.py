@@ -17,7 +17,7 @@ import requests
 
 from src.lib.shop_domain import normalize_shop_domain
 from src.lib.supabase_client import supabase_select, supabase_update
-from src.services.shopify_service import decrypt_token, encrypt_token
+from src.services import shopify_service as _crypto  # looked up per call, so it can be patched
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +36,8 @@ def token_fields(payload: dict) -> dict:
 
     refresh = payload.get("refresh_token")
     return {
-        "shopify_access_token": encrypt_token(payload["access_token"]),
-        "shopify_refresh_token": encrypt_token(refresh) if refresh else None,
+        "shopify_access_token": _crypto.encrypt_token(payload["access_token"]),
+        "shopify_refresh_token": _crypto.encrypt_token(refresh) if refresh else None,
         "shopify_token_expires_at": at(payload.get("expires_in")),
         "shopify_refresh_expires_at": at(payload.get("refresh_token_expires_in")),
     }
@@ -53,7 +53,7 @@ def _fresh(brand: dict) -> bool:
 
 def _decrypted(brand: dict) -> str:
     raw = brand.get("shopify_access_token")
-    return decrypt_token(raw) if raw else ""
+    return _crypto.decrypt_token(raw) if raw else ""
 
 
 def access_token_for(brand: Optional[dict]) -> str:
@@ -84,7 +84,7 @@ def _refresh(brand: dict) -> str:
                 "client_id": os.getenv("SHOPIFY_CLIENT_ID"),
                 "client_secret": os.getenv("SHOPIFY_CLIENT_SECRET"),
                 "grant_type": "refresh_token",
-                "refresh_token": decrypt_token(old_refresh),
+                "refresh_token": _crypto.decrypt_token(old_refresh),
             },
             headers={"Accept": "application/json"},
             timeout=15,

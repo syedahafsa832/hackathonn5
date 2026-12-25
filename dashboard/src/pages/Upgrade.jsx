@@ -15,6 +15,7 @@ export default function Upgrade() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null); // plan id or 'portal'
   const [error, setError] = useState('');
+  const [shopify, setShopify] = useState(null);
   const paidReturn = new URLSearchParams(window.location.search).get('checkout') === 'success';
 
   useEffect(() => {
@@ -23,6 +24,14 @@ export default function Upgrade() {
       .then(res => setPlans(res.data.plans || []))
       .catch(err => setError(extractErrorMessage(err, "Couldn't load plans.")))
       .finally(() => setLoading(false));
+    client.get('/api/v2/billing/shopify').then(res => {
+      setShopify(res.data);
+      // Re-check with Shopify on every visit: covers a new plan, a renewal and a cancellation.
+      if (res.data.enabled && res.data.url) {
+        client.post('/api/v2/billing/shopify/sync')
+          .then(() => client.get('/api/v1/settings/usage')).then(u => setUsage(u.data)).catch(() => {});
+      }
+    }).catch(() => {});
     client.get('/api/v1/settings/usage').then(res => setUsage(res.data)).catch(() => {});
   }, []);
 
@@ -47,7 +56,7 @@ export default function Upgrade() {
           Plan and billing
         </h1>
         <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
-          Monthly subscriptions, billed securely by Paddle. No automatic overage charges or upgrades.
+          Monthly subscriptions{shopify?.enabled ? ', billed securely through Shopify' : ''}. No automatic overage charges or upgrades.
         </p>
       </div>
 
@@ -86,15 +95,19 @@ export default function Upgrade() {
               plan={p}
               isCurrent={p.id === me?.plan}
               isPopular={p.id === 'holiday'}
-              disabled={!p.available || subscribed || busy !== null}
+              disabled={shopify?.enabled ? !shopify.url : !p.available || subscribed || busy !== null}
               busy={busy === p.id}
-              onUpgrade={() => redirect(p.id, '/api/v2/billing/checkout', { plan: p.id }, 'checkout_url')}
+              onUpgrade={() => shopify?.enabled
+                ? window.location.assign(shopify.url)
+                : redirect(p.id, '/api/v2/billing/checkout', { plan: p.id }, 'checkout_url')}
             />
           ))}
       </div>
 
       <p style={{ margin: 0, textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary)' }}>
-        {!loading && plans.length > 0 && !plans.some(p => p.available) && 'Online payments are not open yet. Email hello@tresolv.online to get started. '}
+        {!loading && !shopify?.enabled && plans.length > 0 && !plans.some(p => p.available) && (
+          <>Paid plans are not open yet. <a href="https://www.tresolv.online/early-access">Apply for early access</a>. </>
+        )}
         Need more volume? <a href={CALENDAR_URL} target="_blank" rel="noopener noreferrer">Talk to us about Scale</a>.
       </p>
     </div>

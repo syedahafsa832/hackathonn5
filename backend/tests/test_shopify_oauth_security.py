@@ -81,8 +81,8 @@ def test_state_without_secret_key_is_refused(monkeypatch):
 def _brand(minutes):
     return {
         "id": "b1", "shopify_domain": "mybrand.myshopify.com",
-        "shopify_access_token": shopify_tokens.encrypt_token("old"),
-        "shopify_refresh_token": shopify_tokens.encrypt_token("r1"),
+        "shopify_access_token": shopify_tokens._crypto.encrypt_token("old"),
+        "shopify_refresh_token": shopify_tokens._crypto.encrypt_token("r1"),
         "shopify_token_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat(),
     }
 
@@ -102,7 +102,7 @@ def test_expired_token_is_refreshed_and_rotation_saved():
          patch("requests.post", return_value=ok) as post:
         assert shopify_tokens.access_token_for(brand) == "new"
     assert post.call_args[0][0] == "https://mybrand.myshopify.com/admin/oauth/access_token"
-    assert shopify_tokens.decrypt_token(update.call_args[0][2]["shopify_refresh_token"]) == "r2"
+    assert shopify_tokens._crypto.decrypt_token(update.call_args[0][2]["shopify_refresh_token"]) == "r2"
 
 
 def test_revoked_refresh_token_marks_store_disconnected():

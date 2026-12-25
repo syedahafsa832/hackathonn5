@@ -1231,14 +1231,13 @@ class CustomerSuccessAgent:
                     if tool_results["order_status"].get("success"):
                         await _emit("order_found", "Shopify order found")
 
-                # Also try to look up by customer email if provided in query
-                email_match = re.search(r'[\w.-]+@[\w.-]+\.\w+', _new_reply_text)
+                # "All my orders" is only ever looked up for the address the
+                # message actually came from. An address typed into the text is
+                # not proof of identity, and neither is anything a chat visitor
+                # says about themselves (chat needs order number + email).
                 customer_email = None
-                if email_match:
-                    customer_email = email_match.group(0)
-                elif customer_info.get("email"):
-                    # Use customer's email from their info
-                    customer_email = customer_info.get("email")
+                if customer_info.get("channel") != "chat":
+                    customer_email = customer_info.get("email") or None
 
                 if customer_email:
                     if "order_status" not in tool_results:
