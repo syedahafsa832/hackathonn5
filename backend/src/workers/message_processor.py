@@ -1017,9 +1017,9 @@ class UnifiedMessageProcessor:
 
         email_actually_sent = False
         if should_auto_reply and reply_body and auto_reply_enabled and channel == "email":
-            await self._send_email_with_logging(customer_email, subject, ai_result, ticket_id, store_id=store_id)
-            email_actually_sent = True
-            await _log_ticket_event(ticket_id, store_id, "sent", "Email sent")
+            email_actually_sent = await self._send_email_with_logging(customer_email, subject, ai_result, ticket_id, store_id=store_id)
+            if email_actually_sent:
+                await _log_ticket_event(ticket_id, store_id, "sent", "Email sent")
         elif routing["status"] in ("escalated", "requires_human"):
             await _log_ticket_event(ticket_id, store_id, "escalated", update_fields.get("escalation_reason") or "Escalated for human review")
         elif routing["status"] in ("ai_suggested", "auto_resolved_review"):

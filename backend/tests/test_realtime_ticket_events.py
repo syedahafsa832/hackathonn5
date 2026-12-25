@@ -156,10 +156,18 @@ def test_agent_progress_events_are_persisted_verbatim():
 # also real and correctly ordered: received -> draft ready -> sent.
 def test_coarse_milestones_logged_in_order():
     agent_fn = _emitted_progress_result([])
-    _, mock_event = _run(_message(), agent_fn)
+    with patch.object(UnifiedMessageProcessor, "_send_email_with_logging", new=AsyncMock(return_value=True)):
+        _, mock_event = _run(_message(auto_reply_enabled=True), agent_fn)
     stages_logged = [c.args[2] for c in mock_event.call_args_list]
     assert stages_logged.index("message_received") < stages_logged.index("draft_ready")
     assert stages_logged.index("draft_ready") < stages_logged.index("sent")
+
+
+def test_a_failed_send_is_never_recorded_as_sent():
+    agent_fn = _emitted_progress_result([])
+    with patch.object(UnifiedMessageProcessor, "_send_email_with_logging", new=AsyncMock(return_value=False)):
+        _, mock_event = _run(_message(auto_reply_enabled=True), agent_fn)
+    assert "sent" not in [c.args[2] for c in mock_event.call_args_list]
 
 
 # 3. The final response is only recorded (draft_ready/sent) after processing —

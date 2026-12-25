@@ -87,7 +87,7 @@ async def test_slow_gmail_send_does_not_block_concurrent_ticket_read():
         )
 
         result = await slow_task
-        assert result == {"success": True, "id": "msg-1"}
+        assert result["success"] is True and result["id"] == "msg-1"
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +99,7 @@ async def test_send_email_success_returns_expected_result():
     svc = BrandGmailService()
     with patch.object(svc, "_build_service", return_value=_mock_gmail_service_with_fast_execute({"id": "sent-1"})):
         result = await svc.send_email({"name": "Brand"}, "c@example.com", "hi", "body")
-    assert result == {"success": True, "id": "sent-1"}
+    assert result["success"] is True and result["id"] == "sent-1"
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_send_html_reply_in_thread_success_returns_expected_result():
         result = await svc.send_html_reply_in_thread(
             {"name": "Brand"}, "c@example.com", "Rate us", "<p>html</p>", "plain", "thread-1"
         )
-    assert result == {"success": True, "id": "sent-2"}
+    assert result["success"] is True and result["id"] == "sent-2"
 
 
 @pytest.mark.asyncio
@@ -129,7 +129,7 @@ async def test_send_reply_in_thread_success_returns_expected_result():
         result = await svc.send_reply_in_thread(
             {"name": "Brand"}, "c@example.com", "hi", "body", "thread-1"
         )
-    assert result == {"success": True, "id": "sent-3"}
+    assert result["success"] is True and result["id"] == "sent-3"
 
 
 @pytest.mark.asyncio

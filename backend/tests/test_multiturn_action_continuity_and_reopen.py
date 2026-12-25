@@ -126,18 +126,13 @@ def test_non_cancellation_followup_also_uses_ticket_state():
     """_extract_order_info is shared by every action type - proves the
     fallback isn't cancellation-specific."""
     integration = ReturnActionsIntegration()
-    order_id, email = integration._extract_order_info(
-        "yes please go ahead with that", {"email": "customer@example.com"}, {},
-        intent_result=IntentResult(action_type="change_address", order_id=None, raw_address="123 Main St", confidence=0.8),
-        ticket_id="ticket-1",
-    )
     with patch("src.services.return_actions_integration.supabase_select",
                return_value=[{"id": "ticket-1", "detected_order_id": "1234"}]):
-        order_id, email = integration._extract_order_info(
+        order_id, email = asyncio.run(integration._extract_order_info(
             "yes please go ahead with that", {"email": "customer@example.com"}, {},
             intent_result=IntentResult(action_type="change_address", order_id=None, raw_address="123 Main St", confidence=0.8),
             ticket_id="ticket-1",
-        )
+        ))
     assert order_id == "1234"
 
 
@@ -152,11 +147,11 @@ def test_ticket_state_fallback_only_reads_the_given_ticket_id():
         return []
 
     with patch("src.services.return_actions_integration.supabase_select", side_effect=fake_select):
-        integration._extract_order_info(
+        asyncio.run(integration._extract_order_info(
             "cancel it", {"email": "c@example.com"}, {},
             intent_result=IntentResult(action_type="cancel", order_id=None, raw_address=None, confidence=0.8),
             ticket_id="ticket-brand-a",
-        )
+        ))
     assert captured["params"] == {"id": "eq.ticket-brand-a"}
 
 

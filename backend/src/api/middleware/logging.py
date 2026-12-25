@@ -13,14 +13,19 @@ from src.services.admin_alert_service import notify_critical_error
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
+def _route_template(request: Request) -> str:
+    """The matched route's template. Only known once the request has been routed."""
+    route = request.scope.get("route")
+    return getattr(route, "path", "(unmatched)") if route else "(unmatched)"
+
+
 class LoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         # Generate a unique request ID
         request_id = str(uuid.uuid4())
 
         # Log a static route template, never a concrete URL path containing IDs.
-        route = request.scope.get("route")
-        route_template = getattr(route, "path", "(unmatched)") if route else "(unmatched)"
+        route_template = _route_template(request)
         start_time = time.time()
         logger.info(f"[{request_id}] {request.method} {route_template}", extra={
             'request_id': request_id,
@@ -32,6 +37,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception as exc:
+            route_template = _route_template(request)  # routing has happened by now
             # Only genuinely unexpected failures page anyone: an HTTPException
             # under 500 (400/401/403/404/422/etc) is normal, expected
             # application flow, not an incident. Anything else - or an
@@ -57,6 +63,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         # so this alert carries route/method/status/timestamp but not the
         # original detail text; the except block above still gets the full
         # message/stack trace for a genuinely unhandled exception.
+        route_template = _route_template(request)
         if response.status_code >= 500:
             notify_critical_error(
                 error_type="HTTPError",

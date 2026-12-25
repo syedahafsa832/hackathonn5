@@ -143,7 +143,7 @@ class CancellationSpecialist:
         customer_facing_note = (
             "**CANCEL QUEUED**: Order hasn't shipped yet — cancel + refund is the right action. "
             "Tell the customer: 'Since your order hasn't shipped yet, I've sent your cancellation request "
-            "to our team. They'll cancel it and your refund will appear within 3–5 business days.'"
+            "to our team to review. You\u2019ll hear back once it\u2019s approved, and nothing is cancelled or refunded until then.'"
         )
         resolution = Resolution(
             resolution_type="cancellation_eligible",

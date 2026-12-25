@@ -22,6 +22,8 @@ os.environ.setdefault("SUPABASE_URL", "http://localhost")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test")
 
 import asyncio  # noqa: E402
+import pytest  # noqa: E402
+from src.agent.customer_success_agent import _enforce_return_handoff  # noqa: E402
 from src.services.return_actions_integration import ReturnActionsIntegration  # noqa: E402
 from src.services.intent_detector import IntentResult  # noqa: E402
 
@@ -37,7 +39,7 @@ def run(coro):
     return loop.run_until_complete(coro)
 
 
-def _intent(action_type="return", order_id="1001", confidence=0.9):
+def _intent(action_type="refund", order_id="1001", confidence=0.9):
     return IntentResult(action_type=action_type, order_id=order_id, raw_address=None, confidence=confidence)
 
 
@@ -100,7 +102,7 @@ def test_return_request_natural_phrasing_variants_all_stage():
     """"I want to send this back", "I need to send this back" - realistic
     phrasing, not just the literal word 'return'."""
     for phrase in ["I want to send this back", "I need to send this back please"]:
-        result, mock_create = _run(phrase, intent_result=_intent(action_type="return"))
+        result, mock_create = _run(phrase, intent_result=_intent(action_type="refund"))
         mock_create.assert_awaited_once()
         assert result["staged"]["success"] is True
 
@@ -251,7 +253,7 @@ def test_return_stages_for_approval_never_claims_completion():
 
 def test_staging_failure_is_reported_not_silently_swallowed():
     result, mock_create = _run(
-        "I want to return this",
+        "I want a refund for this",
         create_result={"success": False, "error": "database timeout"},
     )
     mock_create.assert_awaited_once()
@@ -301,7 +303,7 @@ def test_duplicate_check_does_not_fire_for_a_different_order():
             query="I want to return order #2002",
             customer_info={"name": "Jane", "email": "jane@example.com"},
             existing_tool_results={}, tenant_id="tenant-1", brand_id="brand-1",
-            intent_result=_intent(action_type="return", order_id="2002"),
+            intent_result=_intent(action_type="refund", order_id="2002"),
         ))
 
     mock_create.assert_awaited_once()
@@ -328,3 +330,26 @@ def test_policy_question_is_classified_as_none_and_never_reaches_this_handler():
     mock_create.assert_not_called()
     assert result["return_checked"] is False
     assert result["action_context"] == ""
+
+
+# ── A plain return always goes to a person; nothing is staged ───────────────
+# (commit 0eeacf2: there is no executable "return" action, and staging a refund
+# in its place answered a question the customer never asked.)
+
+@pytest.mark.parametrize("eligibility", [None, "ineligible"])
+def test_return_request_escalates_and_stages_nothing(eligibility):
+    result, mock_create = _run(
+        "I want to send this back",
+        intent_result=_intent(action_type="return"),
+        eligibility=_ineligible() if eligibility else None,
+    )
+    mock_create.assert_not_called()
+    assert result.get("staged") is None
+    assert "ESCALATE TO HUMAN, NO ACTION CREATED" in result["action_context"]
+
+
+def test_return_escalation_really_flags_the_ticket():
+    reply = {"reply_body": "A team member will follow up.", "escalate": False, "status": "auto_resolved"}
+    flagged = _enforce_return_handoff(dict(reply), "**RETURN REQUEST - ESCALATE TO HUMAN, NO ACTION CREATED**")
+    assert flagged["escalate"] is True and flagged["status"] == "escalated"
+    assert _enforce_return_handoff(dict(reply), "")["escalate"] is False

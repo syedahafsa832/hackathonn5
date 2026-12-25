@@ -600,6 +600,16 @@ _HUMAN_HANDOFF_FRAGS = [
 ]
 
 
+def _enforce_return_handoff(structured: Dict[str, Any], action_context: str) -> Dict[str, Any]:
+    """Returns and exchanges are not automated: the reply tells the customer a
+    team member will follow up, so the ticket must actually reach one."""
+    if "ESCALATE TO HUMAN" in (action_context or "").upper():
+        structured["escalate"] = True
+        structured["status"] = "escalated"
+        structured["escalation_reason"] = structured.get("escalation_reason") or "Return or exchange request needs a team member."
+    return structured
+
+
 def _enforce_human_handoff_request(structured: Dict[str, Any], query: str) -> Dict[str, Any]:
     """If the customer explicitly asked for a human, honor that regardless
     of what the model decided - never let it keep "helpfully" auto-
@@ -2141,6 +2151,7 @@ class CustomerSuccessAgent:
             # request must always actually escalate, regardless of what the
             # model decided.
             structured = _enforce_human_handoff_request(structured, query)
+            structured = _enforce_return_handoff(structured, action_context)
 
             # 5c. Safety backstop: never let a specific product/price/
             # availability claim through when the live Shopify lookup

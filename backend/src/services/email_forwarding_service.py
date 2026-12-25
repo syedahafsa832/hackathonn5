@@ -8,6 +8,7 @@ hands the normalized message to the existing UnifiedMessageProcessor.
 from __future__ import annotations
 
 import asyncio
+import weakref
 import hashlib
 import html
 import os
@@ -321,6 +322,24 @@ def _google_forwarding_confirmation_link(parsed: Dict[str, Any]) -> Optional[str
     return None
 
 
+# One lock per email thread: two deliveries of the same message must not both
+# pass the duplicate check, and replies in a thread are handled in order.
+# Per process: the backend runs as a single instance.
+_thread_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+async def _loop_reason(sender_email: str, subject: str) -> Optional[str]:
+    """Stop AI-to-AI loops: mail from any connected brand, or a runaway chain."""
+    if subject.lower().count("re:") >= 3:
+        return "deep_reply_chain"
+    brands = await asyncio.to_thread(
+        supabase_select, "brands",
+        {"is_active": "eq.true", "select": "support_email,gmail_email,gmail_send_email"},
+    )
+    ours = {(b.get(k) or "").lower() for b in brands or [] for k in ("support_email", "gmail_email", "gmail_send_email")}
+    return "brand_owned_sender" if sender_email in ours else None
+
+
 async def process_forwarded_email(raw: bytes, envelope_to: str) -> Dict[str, Any]:
     """Resolve a Cloudflare catch-all address and run the standard email pipeline."""
     token = _recipient_token(envelope_to)
@@ -381,8 +400,20 @@ async def process_forwarded_email(raw: bytes, envelope_to: str) -> Dict[str, Any
     if brand.get("email_ingestion_mode", "gmail_polling") != "forwarding":
         return {"accepted": True, "status": "forwarding_not_activated"}
 
-    gmail_message_id, gmail_thread_id = forwarding_message_ids(brand_id, parsed, raw)
+    reason = await _loop_reason(parsed["sender_email"], parsed["subject"])
+    if reason:
+        return {"accepted": True, "status": "filtered", "reason": reason}
 
+    gmail_message_id, gmail_thread_id = forwarding_message_ids(brand_id, parsed, raw)
+    lock = _thread_locks.get(gmail_thread_id)
+    if lock is None:
+        lock = _thread_locks[gmail_thread_id] = asyncio.Lock()
+    async with lock:
+        return await _ingest(brand, parsed, gmail_message_id, gmail_thread_id)
+
+
+async def _ingest(brand: dict, parsed: Dict[str, Any], gmail_message_id: str, gmail_thread_id: str) -> Dict[str, Any]:
+    brand_id = brand["id"]
     # A duplicate delivery should not trigger a second AI response.
     existing = await asyncio.to_thread(
         supabase_select,
@@ -407,6 +438,15 @@ async def process_forwarded_email(raw: bytes, envelope_to: str) -> Dict[str, Any
         "label_ids": [],
         "brand_support_email": (brand.get("support_email") or "").lower(),
     }
+
+    # A message the merchant discarded from quarantine stays discarded.
+    discarded = await asyncio.to_thread(
+        supabase_select, "email_quarantine",
+        {"brand_id": f"eq.{brand_id}", "gmail_message_id": f"eq.{gmail_message_id}",
+         "status": "eq.discarded", "select": "id", "limit": "1"},
+    )
+    if discarded:
+        return {"accepted": True, "status": "discarded"}
 
     from src.services.email_filter_service import email_filter_service
     from src.services.email_guardian_service import email_guardian_service

@@ -84,12 +84,17 @@ class TestMissingScopes:
         assert scope_mod.missing_scopes(None, scope_mod.IMPORT_SCOPES) == scope_mod.IMPORT_SCOPES
 
 
+def _brand_only(brand):
+    """The brand exists; nothing has been imported for it yet."""
+    return lambda table, params=None: [] if table == "knowledge_base_sources" else [brand]
+
+
 # ─── 2. Pre-import gate ───────────────────────────────────────────────────
 
 class TestImportGate:
     def test_all_scopes_granted_starts_import(self):
         brand = _brand(shopify_granted_scopes=["read_products", "read_content", "read_orders"])
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)), \
              patch("src.api.routes.v2_brands.supabase_service.log_onboarding_event", new=AsyncMock()), \
              patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
              patch("src.api.routes.v2_brands.shopify_import_service.get_import_status", return_value="not_started"):
@@ -104,7 +109,7 @@ class TestImportGate:
         the importer can still pull pages/policies, so this must NOT be
         blocked; it should start and degrade per-resource like before."""
         brand = _brand(shopify_granted_scopes=["read_content", "read_orders"])
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)), \
              patch("src.api.routes.v2_brands.supabase_service.log_onboarding_event", new=AsyncMock()), \
              patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
              patch("src.api.routes.v2_brands.shopify_import_service.get_import_status", return_value="not_started"):
@@ -116,7 +121,7 @@ class TestImportGate:
 
     def test_missing_read_content_still_starts_import(self):
         brand = _brand(shopify_granted_scopes=["read_products", "read_orders"])
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)), \
              patch("src.api.routes.v2_brands.supabase_service.log_onboarding_event", new=AsyncMock()), \
              patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
              patch("src.api.routes.v2_brands.shopify_import_service.get_import_status", return_value="not_started"):
@@ -132,7 +137,7 @@ class TestImportGate:
         read_content. The route must NOT start run_shopify_import, and must
         return the exact required message instead of a doomed run."""
         brand = _brand(shopify_granted_scopes=["read_customers", "write_customers", "read_orders"])
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)), \
              patch("src.api.routes.v2_brands.supabase_service.log_onboarding_event", new=AsyncMock()), \
              patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
              patch("src.api.routes.v2_brands.shopify_import_service.get_import_status", return_value="not_started"):
@@ -154,7 +159,7 @@ class TestImportGate:
         feature existed) and the live re-check itself fails — the endpoint
         must still respond, not 500."""
         brand = _brand(shopify_granted_scopes=None)
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]), \
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)), \
              patch("src.api.routes.v2_brands.shopify_import_service._get_client_for_brand", return_value=None), \
              patch("src.api.routes.v2_brands.supabase_service.log_onboarding_event", new=AsyncMock()), \
              patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
@@ -172,7 +177,7 @@ class TestImportGate:
         doesn't flip back to a misleading blank state on refresh."""
         scope_mod.set_blocked(BRAND_ID, ["read_products", "read_content"])
         brand = _brand()
-        with patch("src.api.routes.v2_brands.supabase_select", return_value=[brand]):
+        with patch("src.api.routes.v2_brands.supabase_select", side_effect=_brand_only(brand)):
             resp = client.get(f"/api/v2/brands/{BRAND_ID}/shopify/import-status", headers=_auth_header())
 
         assert resp.status_code == 200, resp.text
@@ -297,3 +302,14 @@ class TestCheckAndStoreScopes:
         assert result["app_name"] == "lastcustomersupport"
         mock_update.assert_called_once()
         assert scope_mod.get_blocked(BRAND_ID) is None
+
+
+def test_a_completed_import_is_not_wiped_and_repeated_after_a_restart():
+    brand = _brand(shopify_granted_scopes=["read_products", "read_content"])
+    with patch("src.api.routes.v2_brands.supabase_select",
+               side_effect=lambda table, params=None: [{"id": "s1"}] if table == "knowledge_base_sources" else [brand]), \
+         patch("src.api.routes.v2_brands.shopify_import_service.run_shopify_import", new=AsyncMock()) as mock_run, \
+         patch("src.api.routes.v2_brands.shopify_import_service.get_import_status", return_value="not_started"):
+        resp = client.post(f"/api/v2/brands/{BRAND_ID}/shopify/import", headers=_auth_header())
+    assert resp.json()["status"] == "done"
+    mock_run.assert_not_called()

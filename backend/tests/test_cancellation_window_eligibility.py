@@ -177,7 +177,10 @@ def test_order_inside_window_still_requires_existing_human_approval_staging():
     goes through the existing manual-review staging path."""
     result, mock_create = _run_cancel("cancel my order please", _created_at(30))
     mock_create.assert_awaited_once()
-    assert "REQUEST SUBMITTED FOR MANUAL REVIEW" in result["action_context"]
+    note = result["action_context"]
+    assert "CANCEL QUEUED" in note
+    assert "nothing is cancelled or refunded until then" in note
+    assert "business days" not in note  # no refund promise before approval
 
 
 def test_unparseable_policy_falls_back_to_existing_manual_review_behavior_unchanged():
