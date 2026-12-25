@@ -389,6 +389,13 @@ try:
       logger.warning(f"Failed to register upgrade requests router: {e}")
 
     try:
+      from src.api.routes.billing import router as billing_router
+      register_router(billing_router, prefix="/api/v2")
+      logger.info("✓ Billing router registered")
+    except Exception as e:
+      logger.warning(f"Failed to register billing router: {e}")
+
+    try:
       from src.api.routes.v2_brands import router as v2_brands_router
       register_router(v2_brands_router, prefix="/api/v2")
       logger.info("✓ V2 Brands router registered")

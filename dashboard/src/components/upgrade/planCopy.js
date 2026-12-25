@@ -1,6 +1,6 @@
 // Marketing copy matching tresolv.online's Pricing component — the landing
 // page is the source of truth for wording. Numeric limits are always
-// interpolated from the live /api/v2/plans response so they can never
+// interpolated from the live /api/v2/billing/plans response so they can never
 // silently drift from what plan_service.py actually enforces; only the
 // qualitative feature bullets and short descriptions are static copy with
 // nothing behind them in PLAN_LIMITS to stay in sync with.
@@ -11,6 +11,7 @@ export function fmt(n) {
 
 export const SHORT_DESCRIPTIONS = {
   free: 'For testing tResolv before you commit',
+  holiday: 'Hire Luna for your first customer conversations',
   starter: 'For founders who are tired of answering the same customer questions',
   growth: 'For Shopify brands ready to stop managing their inbox themselves',
   enterprise: 'For brands where support is becoming a real operational bottleneck',
@@ -28,6 +29,13 @@ export const FEATURES = {
   free: () => [
     'Supervised AI support',
     'Gmail + Shopify integration',
+  ],
+  holiday: () => [
+    'Gmail + Shopify',
+    'Email and live chat support',
+    'Live Shopify order lookup',
+    'Human approval before replies/actions',
+    'No automatic overage charges',
   ],
   starter: () => [
     'Gmail + Shopify',
@@ -70,10 +78,10 @@ export function limitsSummary(planId, p) {
   switch (planId) {
     case 'free':
       return `${fmt(p.tickets_per_day)} tickets/day · ${fmt(p.users)} user`;
+    case 'holiday':
     case 'starter':
-      return `${fmt(p.tickets_per_month)} conversations/mo`;
     case 'growth':
-      return p.tickets_per_month == null ? 'Unlimited conversations' : `${fmt(p.tickets_per_month)} conversations/mo`;
+      return `${fmt(p.conversations_per_month)} AI-assisted conversations/mo`;
     case 'enterprise':
       return 'Higher/custom conversation volume';
     default:

@@ -1,76 +1,105 @@
 import { useState, useEffect } from 'react';
-import client from '../api/client';
+import client, { extractErrorMessage } from '../api/client';
 import { useMe } from '../hooks/useApi';
 import PricingCard from '../components/upgrade/PricingCard';
 import PricingCardSkeleton from '../components/upgrade/PricingCardSkeleton';
-import UpgradeModal from '../components/upgrade/UpgradeModal';
-import PlanBadge from '../components/upgrade/PlanBadge';
 
 const CALENDAR_URL = 'https://calendar.app.google/YkSqLTsYr18bUP2Z6';
-const SKELETON_COUNT = 4; // matches free/starter/growth/enterprise — no layout shift on load
+
+const formatDate = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 
 export default function Upgrade() {
   const { data: me } = useMe();
   const [plans, setPlans] = useState([]);
+  const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [foundingActive, setFoundingActive] = useState(false);
-  const [foundingSlotsRemaining, setFoundingSlotsRemaining] = useState(null);
-  const [upgradePlan, setUpgradePlan] = useState(null); // plan object -> modal open, null -> closed
+  const [busy, setBusy] = useState(null); // plan id or 'portal'
+  const [error, setError] = useState('');
+  const paidReturn = new URLSearchParams(window.location.search).get('checkout') === 'success';
 
   useEffect(() => {
-    document.title = 'Upgrade: tResolv';
+    document.title = 'Plan and billing: tResolv';
+    client.get('/api/v2/billing/plans')
+      .then(res => setPlans(res.data.plans || []))
+      .catch(err => setError(extractErrorMessage(err, "Couldn't load plans.")))
+      .finally(() => setLoading(false));
+    client.get('/api/v1/settings/usage').then(res => setUsage(res.data)).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    // Both requests fire in parallel (independent .then() chains, neither
-    // awaits the other) — only /plans gates the page's loading state since
-    // founding-status is a non-blocking pricing-badge enhancement, not
-    // something the initial render needs to wait on.
-    client.get('/api/v2/plans').then(res => setPlans(res.data.plans || [])).finally(() => setLoading(false));
-    client.get('/api/v2/founding-status')
-      .then(res => {
-        setFoundingActive(!!res.data?.active);
-        setFoundingSlotsRemaining(res.data?.slots_remaining ?? null);
-      })
-      .catch(() => {});
-  }, []);
+  const redirect = async (key, path, body, field) => {
+    setBusy(key);
+    setError('');
+    try {
+      const res = await client.post(path, body);
+      window.location.assign(res.data[field]);
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Billing is temporarily unavailable. Please try again.'));
+      setBusy(null);
+    }
+  };
+
+  const subscribed = usage?.billing_provider === 'paddle' && ['active', 'trialing', 'past_due', 'paused'].includes(usage?.billing_status);
 
   return (
-    <div style={{ padding: '40px 32px 60px', display: 'flex', flexDirection: 'column', gap: '32px', maxWidth: '1080px' }}>
-      <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '520px', margin: '0 auto' }}>
-        {foundingActive && (
-          <div>
-            <PlanBadge tone="warning">🔥 Founding pricing: {foundingSlotsRemaining} of 20 spots left</PlanBadge>
-          </div>
-        )}
+    <div style={{ padding: '40px 32px 60px', display: 'flex', flexDirection: 'column', gap: '28px', maxWidth: '1080px' }}>
+      <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '560px', margin: '0 auto' }}>
         <h1 style={{ margin: 0, fontSize: '28px', fontWeight: '700', color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-          Simple, transparent pricing
+          Plan and billing
         </h1>
         <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
-          Upgrade anytime. Payments are verified manually. Submit your transaction reference after sending payment
-          and we'll activate your plan.
+          Monthly subscriptions, billed securely by Paddle. No automatic overage charges or upgrades.
         </p>
       </div>
 
+      {paidReturn && (
+        <div role="status" style={notice}>
+          Thanks. Your plan switches on as soon as Paddle confirms the payment, usually within a minute. Refresh to check.
+        </div>
+      )}
+      {error && <div role="alert" style={{ ...notice, background: '#FEF2F2', borderColor: '#FECACA', color: '#991B1B' }}>{error}</div>}
+
+      {usage && !usage.is_super_admin && (
+        <div style={{ ...notice, background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span>
+            <strong style={{ color: 'var(--text-primary)' }}>{usage.plan_label} plan</strong>
+            {usage.conversations_limit != null && ` · ${usage.conversations_remaining} of ${usage.conversations_limit} AI-assisted conversations left`}
+            {usage.plan === 'trial' && ` · ${usage.ai_replies_trial_remaining} of ${usage.ai_replies_trial_limit} trial replies left`}
+            {usage.cancels_at
+              ? ` · Cancels on ${formatDate(usage.cancels_at)}`
+              : usage.renews_at ? ` · Renews on ${formatDate(usage.renews_at)}` : ''}
+            {usage.billing_status === 'past_due' && ' · Your last payment failed. Please update your payment method.'}
+          </span>
+          {usage.billing_provider === 'paddle' && (
+            <button disabled={busy === 'portal'} onClick={() => redirect('portal', '/api/v2/billing/portal', {}, 'url')} style={portalButton}>
+              {busy === 'portal' ? 'Opening…' : 'Manage Subscription'}
+            </button>
+          )}
+        </div>
+      )}
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '18px' }}>
         {loading
-          ? Array.from({ length: SKELETON_COUNT }, (_, i) => <PricingCardSkeleton key={i} />)
+          ? Array.from({ length: 3 }, (_, i) => <PricingCardSkeleton key={i} />)
           : plans.map(p => (
             <PricingCard
               key={p.id}
               plan={p}
               isCurrent={p.id === me?.plan}
-              isPopular={p.id === 'growth'}
-              foundingActive={foundingActive}
-              onUpgrade={setUpgradePlan}
-              onContactSales={() => window.open(CALENDAR_URL, '_blank', 'noopener,noreferrer')}
+              isPopular={p.id === 'holiday'}
+              disabled={!p.available || subscribed || busy !== null}
+              busy={busy === p.id}
+              onUpgrade={() => redirect(p.id, '/api/v2/billing/checkout', { plan: p.id }, 'checkout_url')}
             />
           ))}
       </div>
 
-      {upgradePlan && (
-        <UpgradeModal plan={upgradePlan} me={me} onClose={() => setUpgradePlan(null)} />
-      )}
+      <p style={{ margin: 0, textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary)' }}>
+        {!loading && plans.length > 0 && !plans.some(p => p.available) && 'Online payments are not open yet. Email hello@tresolv.online to get started. '}
+        Need more volume? <a href={CALENDAR_URL} target="_blank" rel="noopener noreferrer">Talk to us about Scale</a>.
+      </p>
     </div>
   );
 }
+
+const notice = { padding: '12px 16px', borderRadius: '10px', fontSize: '13px', background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#065F46' };
+const portalButton = { padding: '8px 14px', borderRadius: '8px', border: '1px solid var(--border-default)', background: 'white', fontSize: '13px', fontWeight: 600, cursor: 'pointer' };

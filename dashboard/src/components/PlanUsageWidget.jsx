@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Crown, Sparkles, PartyPopper, Clock } from 'lucide-react';
 import client from '../api/client';
 
-const PAID_PLANS = ['starter', 'growth', 'enterprise'];
+const PAID_PLANS = ['holiday', 'starter', 'growth', 'enterprise'];
 const LAST_SEEN_PLAN_KEY = 'resolv_last_seen_plan';
 const CHANNEL_LABELS = { gmail: 'Gmail', chat_widget: 'Chat Widget', web_form: 'Web Form' };
 
@@ -230,15 +230,13 @@ export default function PlanUsageWidget() {
 
   const {
     plan, plan_label, trial_days_remaining, plan_days_remaining, was_previously_paid,
-    usage_today, limits, upgrade_required, tickets_used_this_period, tickets_period,
+    usage_today, limits, upgrade_required,
+    conversations_used, conversations_limit, renews_at, cancels_at,
     trial_expired, ai_replies_trial_remaining,
   } = usage;
   const isTrial = plan === 'trial';
   const isFree = plan === 'free' || plan === 'founding_free';
   const isPaid = PAID_PLANS.includes(plan);
-  const ticketsLabel = tickets_period === 'month' ? 'Conversations' : 'Tickets';
-  const ticketsUsed = tickets_used_this_period ?? usage_today?.tickets ?? 0;
-  const ticketsLimit = limits?.tickets_per_month ?? limits?.tickets_per_day;
 
   const justActivatedBanner = justActivated && (
     <div style={{
@@ -260,7 +258,7 @@ export default function PlanUsageWidget() {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px',
           padding: '12px 16px', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '8px', fontSize: '13px',
         }}>
-          <span style={{ color: '#92400E' }}>Your paid plan expired 30 days after activation and your account has reverted to Free.</span>
+          <span style={{ color: '#92400E' }}>Your paid plan has ended and your account has reverted to Free.</span>
           <Link to="/upgrade" style={{ padding: '5px 12px', borderRadius: '6px', background: '#F59E0B', color: 'white', fontSize: '12px', fontWeight: '600', textDecoration: 'none', flexShrink: 0 }}>
             Resubscribe →
           </Link>
@@ -316,10 +314,18 @@ export default function PlanUsageWidget() {
             {plan_label || 'Free'} plan
           </span>
 
-          {isPaid && typeof plan_days_remaining === 'number' && (
+          {isPaid && (renews_at || cancels_at || typeof plan_days_remaining === 'number') && (
             <span style={{ color: '#64748B', fontSize: '13px' }}>
-              Renews in {plan_days_remaining} day{plan_days_remaining === 1 ? '' : 's'}
+              {cancels_at
+                ? `Cancels on ${new Date(cancels_at).toLocaleDateString()}`
+                : renews_at
+                  ? `Renews on ${new Date(renews_at).toLocaleDateString()}`
+                  : `${plan_days_remaining} day${plan_days_remaining === 1 ? '' : 's'} left`}
             </span>
+          )}
+
+          {conversations_limit != null && (
+            <Stat label="AI-assisted conversations" used={conversations_used} limit={conversations_limit} danger={conversations_used >= conversations_limit} />
           )}
 
           {isFree && (
@@ -329,13 +335,10 @@ export default function PlanUsageWidget() {
             </>
           )}
 
-          {isPaid && (
-            <Stat label={ticketsLabel} used={ticketsUsed} limit={ticketsLimit} danger={upgrade_required} />
-          )}
         </div>
 
         <Link to="/upgrade" style={{ padding: '6px 14px', borderRadius: '6px', background: '#06B6D4', color: 'white', fontSize: '12px', fontWeight: '600', textDecoration: 'none', flexShrink: 0 }}>
-          Upgrade →
+          {isPaid ? 'Billing →' : 'Upgrade →'}
         </Link>
       </div>
     </div>
