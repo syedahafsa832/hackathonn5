@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from src.lib.supabase_client import supabase_select, supabase_update
 from src.config import SHOPIFY_API_VERSION
+from src.lib.shop_domain import normalize_shop_domain
 
 logger = logging.getLogger(__name__)
 
@@ -148,16 +149,8 @@ class ShopifyClient:
         self._rate_limit_reset = 0
 
     def _normalize_domain(self, domain: str) -> str:
-        """Normalize shop domain to 'shop.myshopify.com' format."""
-        domain = domain.strip().lower()
-        # Remove protocol
-        domain = re.sub(r'^https?://', '', domain)
-        # Remove trailing slash
-        domain = domain.rstrip('/')
-        # Add .myshopify.com if not present
-        if not domain.endswith('.myshopify.com'):
-            domain = f"{domain}.myshopify.com"
-        return domain
+        """Strict: only <store>.myshopify.com may ever receive a token."""
+        return normalize_shop_domain(domain)
 
     def _handle_response(self, resp: requests.Response, context: str = "") -> Dict[str, Any]:
         """
@@ -1220,11 +1213,10 @@ class ShopifyService:
             brands = await asyncio.to_thread(supabase_select, "brands", {"tenant_id": f"eq.{tenant_id}"})
         brand = next((b for b in brands if b.get("shopify_connected")), None)
         if brand:
-            shop_name = brand.get("shopify_shop_name") or brand.get("shopify_domain", "")
-            raw_token = brand.get("shopify_access_token", "")
-            access_token = decrypt_token(raw_token) if raw_token else ""
-            if shop_name and access_token:
-                domain = f"{shop_name}.myshopify.com" if not shop_name.endswith(".myshopify.com") else shop_name
+            domain = brand.get("shopify_domain") or brand.get("shopify_shop_name") or ""
+            from src.services.shopify_tokens import access_token_for
+            access_token = await asyncio.to_thread(access_token_for, brand)
+            if domain and access_token:
                 return ShopifyClient(
                     domain,
                     access_token,
@@ -1297,7 +1289,8 @@ async def fetch_shopify_order(brand: dict, order_identifier: str) -> Optional[Di
         if cached and cached[0] > now:
             return cached[1]
 
-        token = decrypt_token(raw_token) if raw_token else raw_token
+        from src.services.shopify_tokens import access_token_for
+        token = await asyncio.to_thread(access_token_for, brand)
         client = ShopifyClient(domain, token)
 
         order_num = str(order_identifier).replace('#', '').replace('ORD-', '').strip()

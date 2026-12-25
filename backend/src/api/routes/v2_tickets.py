@@ -910,9 +910,10 @@ async def execute_cancel_order(
         # Execute cancel in Shopify
         try:
             from src.services.shopify_service import ShopifyClient, decrypt_token
+            from src.services.shopify_tokens import access_token_for
             client = ShopifyClient(
                 brand["shopify_domain"],
-                decrypt_token(brand["shopify_access_token"])
+                access_token_for(brand)
             )
             result = await client.cancel_order(
                 order_id=str(order_identifier),
@@ -1086,9 +1087,10 @@ async def execute_refund(
         # Execute refund in Shopify
         try:
             from src.services.shopify_service import ShopifyClient, decrypt_token
+            from src.services.shopify_tokens import access_token_for
             client = ShopifyClient(
                 brand["shopify_domain"],
-                decrypt_token(brand["shopify_access_token"])
+                access_token_for(brand)
             )
             result = await client.process_refund(
                 order_id=str(order_identifier),

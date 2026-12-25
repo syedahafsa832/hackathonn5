@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from src.lib.supabase_client import supabase_select, supabase_delete
-from src.services.shopify_service import ShopifyClient, decrypt_token, ShopifyError
+from src.services.shopify_service import ShopifyClient, ShopifyError
 from src.services.brand_knowledge_service import brand_knowledge_service
 from src.services.supabase_service import supabase_service
 
@@ -62,7 +62,8 @@ def _get_client_for_brand(brand: Dict[str, Any]) -> Optional[ShopifyClient]:
     if not domain or not encrypted_token:
         return None
     try:
-        token = decrypt_token(encrypted_token)
+        from src.services.shopify_tokens import access_token_for
+        token = access_token_for(brand)
     except Exception as e:
         logger.error(f"[ShopifyImport] Token decrypt failed for brand {brand.get('id')}: {e}")
         return None

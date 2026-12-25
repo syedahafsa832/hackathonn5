@@ -435,7 +435,8 @@ async def approve_action(
         try:
             from src.services.shopify_service import ShopifyClient, decrypt_token
 
-            shopify_token = decrypt_token(brand["shopify_access_token"])
+            from src.services.shopify_tokens import access_token_for
+            shopify_token = access_token_for(brand)
             client = ShopifyClient(brand["shopify_domain"], shopify_token)
 
             if action["action_type"] == "refund":

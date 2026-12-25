@@ -5,7 +5,8 @@ import json
 import logging
 import os
 from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
-from src.lib.supabase_client import supabase_select, supabase_insert
+from src.lib.shop_domain import normalize_shop_domain
+from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["webhooks"])
@@ -113,4 +114,55 @@ async def shopify_webhook(request: Request, background_tasks: BackgroundTasks):
     payload = json.loads(data)
     background_tasks.add_task(process_shopify_event, topic, payload, event_id, shop_domain)
 
+    return {"status": "received"}
+
+
+# ── App lifecycle and mandatory privacy webhooks ─────────────────────────
+# Shopify signs app webhooks with the app's client secret.
+_COMPLIANCE_TOPICS = {"app/uninstalled", "customers/data_request", "customers/redact", "shop/redact"}
+
+
+def _verify_app_webhook(data: bytes, hmac_header: str) -> bool:
+    secret = os.getenv("SHOPIFY_CLIENT_SECRET") or SHOPIFY_WEBHOOK_SECRET
+    if not secret or not hmac_header:
+        return False
+    digest = base64.b64encode(hmac.new(secret.encode("utf-8"), data, hashlib.sha256).digest())
+    return hmac.compare_digest(digest, hmac_header.encode())
+
+
+def _disconnect_shop(shop_domain: str) -> None:
+    """Forget every credential for this shop. Safe to repeat."""
+    supabase_update("brands", {"shopify_domain": f"eq.{shop_domain}"}, {
+        "shopify_connected": False,
+        "shopify_access_token": None,
+        "shopify_refresh_token": None,
+        "shopify_token_expires_at": None,
+        "shopify_refresh_expires_at": None,
+    })
+
+
+@router.post("/shopify/compliance")
+async def shopify_compliance_webhook(request: Request):
+    data = await request.body()
+    if not _verify_app_webhook(data, request.headers.get("X-Shopify-Hmac-Sha256")):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+
+    topic = request.headers.get("X-Shopify-Topic", "")
+    if topic not in _COMPLIANCE_TOPICS:
+        return {"status": "ignored"}
+    try:
+        shop = normalize_shop_domain(request.headers.get("X-Shopify-Shop-Domain", ""))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid shop")
+
+    webhook_id = request.headers.get("X-Shopify-Webhook-Id") or hashlib.sha256(data).hexdigest()
+    # Work happens before the 200 so a failure makes Shopify retry.
+    if topic in ("app/uninstalled", "shop/redact"):
+        _disconnect_shop(shop)
+    if topic != "app/uninstalled":
+        if not supabase_select("shopify_privacy_requests", {"webhook_id": f"eq.{webhook_id}"}):
+            supabase_insert("shopify_privacy_requests", {
+                "webhook_id": webhook_id, "topic": topic, "shop": shop, "payload": json.loads(data),
+            })
+            logger.warning(f"[ShopifyPrivacy] {topic} recorded; complete it within 30 days")
     return {"status": "received"}

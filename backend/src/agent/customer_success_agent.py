@@ -1137,7 +1137,7 @@ class CustomerSuccessAgent:
             if store_id and store_id != _default_store:
                 try:
                     from src.lib.supabase_client import supabase_select as _sel
-                    from src.services.shopify_service import decrypt_token as _dec
+                    from src.services.shopify_tokens import access_token_for as _access_token_for
                     _b = await asyncio.to_thread(_sel, "brands", {"id": f"eq.{store_id}"})
                     if _b:
                         _brand_name = _b[0].get("name") or _b[0].get("brand_name") or "our store"
@@ -1157,8 +1157,7 @@ class CustomerSuccessAgent:
                             logger.warning(f"[Agent] Reply Style resolution failed; error_type={type(_style_err).__name__}")
                         if _b[0].get("shopify_connected") or _b[0].get("shopify_access_token"):
                             _brand_shopify_domain = _b[0].get("shopify_domain")
-                            _raw = _b[0].get("shopify_access_token") or ""
-                            _brand_shopify_token = _dec(_raw) if _raw else None
+                            _brand_shopify_token = await asyncio.to_thread(_access_token_for, _b[0]) or None
                         from src.services.tracking_service import resolve_aftership_api_key
                         _brand_aftership_key = resolve_aftership_api_key(_b[0])
                         logger.info(f"[Agent] Brand found: name={_brand_name}, domain={_brand_shopify_domain}, aftership={'set' if _brand_aftership_key else 'not set'}")

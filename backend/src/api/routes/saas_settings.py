@@ -150,11 +150,11 @@ async def connect_shopify(
     # Ensure a brand record exists and has Shopify credentials (required for Gmail and ticket pipeline)
     mirrored_brand_id = None
     try:
-        from src.services.shopify_service import encrypt_token
+        from src.services.shopify_tokens import token_fields
         from src.lib.supabase_client import supabase_update, supabase_insert
         shopify_fields = {
             "shopify_domain": result.get("shop_domain"),
-            "shopify_access_token": encrypt_token(request.access_token),
+            **token_fields({"access_token": request.access_token}),
             "shopify_shop_name": result.get("shop_name"),
             "shopify_connected": True,
             "tenant_id": tenant.tenant_id,
