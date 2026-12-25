@@ -159,7 +159,7 @@ def test_cloudflare_inbound_worker_logs_never_include_email_envelopes_or_error_t
 def test_critical_error_alerts_use_route_templates_and_no_identity_or_traceback():
     middleware = (BACKEND / "src/api/middleware/logging.py").read_text(encoding="utf-8")
     assert "request.url.path" not in middleware
-    assert 'route_template = getattr(route, "path"' in middleware
+    assert 'getattr(route, "path", "(unmatched)")' in middleware
     assert "error_message=str(exc)" not in middleware
     assert "traceback.format_exc()" not in middleware
     assert "tenant_id=getattr" not in middleware

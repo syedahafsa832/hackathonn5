@@ -429,7 +429,7 @@ def test_copilot_behavior_unchanged_without_autopilot_column():
     assert result["action_context"] == (
         "**CANCEL QUEUED**: Order hasn't shipped yet — cancel + refund is the right action. "
         "Tell the customer: 'Since your order hasn't shipped yet, I've sent your cancellation request "
-        "to our team. They'll cancel it and your refund will appear within 3–5 business days.'"
+        "to our team to review. You’ll hear back once it’s approved, and nothing is cancelled or refunded until then.'"
     )
 
 
