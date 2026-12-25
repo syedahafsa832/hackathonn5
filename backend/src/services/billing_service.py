@@ -92,7 +92,7 @@ def public_offer() -> Dict[str, Any]:
     """What the marketing site may announce: only an offer that can really be
     bought, so never true while in sandbox."""
     available = bool(
-        environment() == "live" and is_configured() and price_id("holiday") and holiday_offer_open()
+        may_checkout(None) and environment() == "live" and price_id("holiday") and holiday_offer_open()
     )
     return {
         "available": available,
@@ -108,7 +108,9 @@ def may_checkout(email: Optional[str]) -> bool:
     if not is_configured():
         return False
     if environment() == "live":
-        return True
+        # Shopify requires its own billing for apps installed by merchants.
+        # Live Paddle stays off unless Shopify has granted a written exception.
+        return os.getenv("PADDLE_SHOPIFY_EXCEPTION", "").lower() == "true"
     testers = {e.strip().lower() for e in os.getenv("PADDLE_SANDBOX_TESTERS", "").split(",") if e.strip()}
     return (
         os.getenv("PADDLE_SANDBOX_OPEN", "").lower() == "true"

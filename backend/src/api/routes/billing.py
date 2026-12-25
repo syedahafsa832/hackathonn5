@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from src.api.middleware.tenant_auth import TenantContext, get_current_tenant, require_tenant_admin
-from src.services import billing_service, plan_service
+from src.services import billing_service, plan_service, shopify_billing
+from src.lib.supabase_client import supabase_select
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/billing", tags=["Billing"])
@@ -70,6 +71,26 @@ async def checkout(body: CheckoutBody, tenant: TenantContext = Depends(require_t
 @router.post("/portal")
 async def portal(tenant: TenantContext = Depends(require_tenant_admin)):
     return {"url": await _run(billing_service.create_portal_url, tenant.tenant_id)}
+
+
+@router.get("/shopify")
+async def shopify_plan_page(tenant: TenantContext = Depends(require_tenant_admin)):
+    """Where to choose a plan in Shopify admin, once Shopify billing is on."""
+    if not shopify_billing.enabled():
+        return {"enabled": False}
+    brands = await asyncio.to_thread(supabase_select, "brands",
+                                     {"tenant_id": f"eq.{tenant.tenant_id}", "shopify_connected": "is.true"})
+    if not brands:
+        return {"enabled": True, "url": None, "reason": "not_connected"}
+    return {"enabled": True, "url": shopify_billing.plan_page_url(brands[0]["shopify_domain"])}
+
+
+@router.post("/shopify/sync")
+async def shopify_sync(tenant: TenantContext = Depends(require_tenant_admin)):
+    """Verify the subscription with Shopify (after plan selection, renewal or cancellation)."""
+    if not shopify_billing.enabled():
+        raise HTTPException(status_code=503, detail="Shopify billing isn't open yet.")
+    return await _run(shopify_billing.sync, tenant.tenant_id)
 
 
 @router.post("/webhooks/paddle")

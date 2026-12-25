@@ -26,7 +26,7 @@ def _db(tenant, turns=None):
     return patch("src.services.plan_service.supabase_select", side_effect=select)
 
 
-@pytest.mark.parametrize("plan,limit", [("holiday", 50), ("starter", 100), ("growth", 250)])
+@pytest.mark.parametrize("plan,limit", [("holiday", 50), ("starter", 100), ("growth", 300)])
 def test_reservation_uses_the_plan_limit_and_billing_period(plan, limit):
     tenant = _paid(plan)
     with _db(tenant), patch("src.services.plan_service.supabase_rpc",

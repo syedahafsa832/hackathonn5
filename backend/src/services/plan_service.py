@@ -139,11 +139,12 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": 1,
         "gmail_accounts": 1,
-        "price_monthly": 49,
+        # PROPOSED regular price (was $49). Needs final approval before launch.
+        "price_monthly": 19,
         "label": "Starter",
     },
     "growth": {
-        "conversations_per_month": 250,
+        "conversations_per_month": 300,  # PROPOSED (was 250 at $99)
         "ai_replies_per_day": None,
         "emails_per_day": 20000,
         "shopify_actions_per_day": 2000,
@@ -156,7 +157,7 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": 1,
         "gmail_accounts": 3,
-        "price_monthly": 99,
+        "price_monthly": 39,
         "label": "Growth",
     },
     "enterprise": {
@@ -170,14 +171,8 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": None,
         "gmail_accounts": None,
-        # $249/month is the anchor/starting price shown on the pricing page
-        # ("$249/month+") for this higher/custom-volume plan — actual usage
-        # limits stay uncapped/custom above (None), never a fixed invented
-        # number. Internal plan id kept as "enterprise" (DB rows,
-        # PAID_PLANS, etc. all reference this string) — only the
-        # customer-facing label changed to match the landing page's rename
-        # to "Scale".
-        "price_monthly": 249,
+        # Custom requirements: quoted per merchant, no list price.
+        "price_monthly": None,
         "label": "Scale",
     },
     # Legacy plan predating this system (migration 021) — kept so existing
@@ -213,7 +208,7 @@ def get_paid_plan_expiry(tenant: dict) -> Optional[datetime]:
     """When this tenant's current paid access ends. Paddle subscriptions use
     the server-verified paid_until; manual activations last 30 days. None
     means no expiry is known (e.g. legacy rows from before this)."""
-    if tenant.get("billing_provider") == "paddle":
+    if tenant.get("billing_provider") in ("paddle", "shopify"):
         # A Paddle tenant with no paid_until has no access, never open-ended.
         return _parse_dt(tenant.get("paid_until")) or datetime.min.replace(tzinfo=timezone.utc)
     activated_at = _parse_dt(tenant.get("plan_activated_at"))
@@ -301,7 +296,7 @@ def get_billing_period(tenant: dict, plan: str) -> tuple[datetime, datetime]:
     cycle: Paddle's current period, else 30-day cycles from manual activation,
     else the trial window, else the calendar month."""
     now = datetime.now(timezone.utc)
-    if plan in PAID_PLANS and tenant.get("billing_provider") == "paddle":
+    if plan in PAID_PLANS and tenant.get("billing_provider") in ("paddle", "shopify"):
         start = _parse_dt(tenant.get("billing_period_start"))
         end = _parse_dt(tenant.get("billing_period_end"))
         if start and end:

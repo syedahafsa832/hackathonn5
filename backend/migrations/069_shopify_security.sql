@@ -1,4 +1,4 @@
--- Shopify: one-time OAuth state, expiring tokens, privacy request log.
+-- Early-access applications; Shopify one-time OAuth state, expiring tokens, privacy request log.
 -- Apply BEFORE deploying the code that uses it. Additive and re-runnable.
 BEGIN;
 
@@ -22,6 +22,18 @@ CREATE TABLE IF NOT EXISTS shopify_privacy_requests (
     received_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     completed_at TIMESTAMPTZ
 );
+
+CREATE TABLE IF NOT EXISTS early_access_applications (
+    email           TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    store_url       TEXT NOT NULL,
+    monthly_tickets TEXT,
+    note            TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE early_access_applications ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON early_access_applications FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON early_access_applications TO service_role;
 
 ALTER TABLE shopify_oauth_states     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE shopify_privacy_requests ENABLE ROW LEVEL SECURITY;

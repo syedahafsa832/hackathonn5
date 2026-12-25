@@ -403,6 +403,12 @@ try:
       logger.warning(f"Failed to register preview router: {e}")
 
     try:
+      from src.api.routes.early_access import router as early_access_router
+      register_router(early_access_router, prefix="/api/v2")
+    except Exception as e:
+      logger.warning(f"Failed to register early access router: {e}")
+
+    try:
       from src.api.routes.v2_brands import router as v2_brands_router
       register_router(v2_brands_router, prefix="/api/v2")
       logger.info("✓ V2 Brands router registered")

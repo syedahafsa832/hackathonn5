@@ -119,7 +119,7 @@ async def shopify_webhook(request: Request, background_tasks: BackgroundTasks):
 
 # ── App lifecycle and mandatory privacy webhooks ─────────────────────────
 # Shopify signs app webhooks with the app's client secret.
-_COMPLIANCE_TOPICS = {"app/uninstalled", "customers/data_request", "customers/redact", "shop/redact"}
+_COMPLIANCE_TOPICS = {"app_subscriptions/update", "app/uninstalled", "customers/data_request", "customers/redact", "shop/redact"}
 
 
 def _verify_app_webhook(data: bytes, hmac_header: str) -> bool:
@@ -157,6 +157,13 @@ async def shopify_compliance_webhook(request: Request):
 
     webhook_id = request.headers.get("X-Shopify-Webhook-Id") or hashlib.sha256(data).hexdigest()
     # Work happens before the 200 so a failure makes Shopify retry.
+    if topic == "app_subscriptions/update":
+        # The payload is only a nudge: the plan is re-read from Shopify.
+        from src.services import shopify_billing
+        for brand in supabase_select("brands", {"shopify_domain": f"eq.{shop}", "shopify_connected": "is.true"}):
+            if shopify_billing.enabled():
+                shopify_billing.sync(brand["tenant_id"])
+        return {"status": "received"}
     if topic in ("app/uninstalled", "shop/redact"):
         _disconnect_shop(shop)
     if topic != "app/uninstalled":

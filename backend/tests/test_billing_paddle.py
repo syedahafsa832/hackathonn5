@@ -256,6 +256,7 @@ def test_offer_is_never_announced_from_sandbox(world):
 
 def test_live_needs_its_own_keys_and_explicit_switch(world, monkeypatch):
     monkeypatch.setenv("PADDLE_ENV", "live")
+    monkeypatch.setenv("PADDLE_SHOPIFY_EXCEPTION", "true")
     assert bs.is_configured() is False
     monkeypatch.setenv("PADDLE_LIVE_ENABLED", "true")
     assert bs.is_configured() is False  # sandbox values are not reused
