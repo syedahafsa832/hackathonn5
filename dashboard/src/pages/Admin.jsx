@@ -24,6 +24,8 @@ function Dot({ ok }) {
 export default function Admin() {
   const [tenants, setTenants] = useState([]);
   const [upgradeRequests, setUpgradeRequests] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [applicationsError, setApplicationsError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activating, setActivating] = useState(null);
@@ -39,10 +41,13 @@ export default function Admin() {
     setLoading(true);
     setError(null);
     try {
-      const [t, u] = await Promise.all([
+      const [t, u, a] = await Promise.all([
         api.getAdminTenants(),
         api.getAdminUpgradeRequests().catch(() => ({ requests: [] })),
+        api.getAdminEarlyAccess().catch(() => null),
       ]);
+      setApplications(a?.applications || []);
+      setApplicationsError(!a);
       setTenants(t.tenants || []);
       setUpgradeRequests(u.requests || []);
     } catch (e) {
@@ -236,6 +241,38 @@ export default function Admin() {
                         </button>
                       )}
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <h2 style={{ fontSize: '16px', fontWeight: '600', color: '#0F172A', marginBottom: '16px' }}>
+          Early Access Applications ({applications.length})
+        </h2>
+        {applications.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: applicationsError ? '#B91C1C' : '#94A3B8', fontSize: '13px', background: 'white', border: '1px solid #E4E4E7', borderRadius: '8px' }}>
+            {applicationsError ? "Applications couldn't be loaded. Refresh to try again." : 'No applications yet.'}
+          </div>
+        ) : (
+          <div style={{ background: 'white', border: '1px solid #E4E4E7', borderRadius: '8px', overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ background: '#F8FAFC' }}>
+                  {['Name', 'Email', 'Store', 'Monthly tickets', 'Note', 'Submitted'].map(h => (
+                    <th key={h} style={{ padding: '10px 16px', textAlign: 'left', fontSize: '11px', fontWeight: '600', color: '#64748B', textTransform: 'uppercase' }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {applications.map(a => (
+                  <tr key={a.email} style={{ borderTop: '1px solid #F1F5F9' }}>
+                    {[a.name, a.email, a.store_url, a.monthly_tickets || '-', a.note || '-', formatDate(a.created_at)].map((v, i) => (
+                      <td key={i} style={{ padding: '10px 16px', color: '#1E293B', verticalAlign: 'top' }}>{v}</td>
+                    ))}
                   </tr>
                 ))}
               </tbody>

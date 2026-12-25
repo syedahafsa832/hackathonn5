@@ -36,6 +36,10 @@ def _save(body: Application, ip: str) -> None:
         supabase_update("early_access_applications", {"email": f"eq.{email}"}, row)
     else:
         supabase_insert("early_access_applications", row)
+        from src.services import admin_alert_service as alerts
+        alerts.send_admin_notification(
+            alerts.ADMIN_ALERT_EMAIL, "New early-access application",
+            "A store applied for early access. Review it on the tResolv admin page.")
 
 
 @router.post("/early-access")

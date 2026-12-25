@@ -150,6 +150,17 @@ async def list_upgrade_requests(tenant: TenantContext = Depends(require_platform
         raise HTTPException(status_code=500, detail="Failed to load upgrade requests")
 
 
+@router.get("/early-access")
+async def list_early_access(tenant: TenantContext = Depends(require_platform_admin)):
+    """Applications from the public early-access form, newest first."""
+    try:
+        rows = supabase_select("early_access_applications", {"order": "created_at.desc"}) or []
+        return {"applications": rows, "count": len(rows)}
+    except Exception as e:
+        logger.error(f"[PlatformAdmin] list_early_access failed: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Failed to load applications")
+
+
 @router.post("/upgrade-requests/{request_id}/activate")
 async def activate_upgrade_request(request_id: str, tenant: TenantContext = Depends(require_platform_admin)):
     """Manually activate a pending upgrade request: sets the target tenant's
