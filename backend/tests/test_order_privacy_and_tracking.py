@@ -15,7 +15,7 @@ from src.services.tracking_service import resolve_aftership_api_key  # noqa: E40
 def test_orders_by_email_never_uses_an_address_from_the_message_text():
     source = inspect.getsource(agent_module)
     block = source[source.index('"All my orders" is only ever'):source.index('tool_results["orders_by_email"] =')]
-    assert 'customer_info.get("channel") != "chat"' in block
+    assert "identity_email(customer_info)" in block
     assert "email_match" not in block
 
 

@@ -17,6 +17,7 @@ from ..services.sentiment_analyzer import sentiment_analyzer
 from ..services.size_engine import size_engine
 from ..services.tools import v3_tools
 from ..services.return_actions_integration import return_actions
+from ..services.order_verification import identity_email
 from ..lib.supabase_client import supabase_rpc, supabase_update
 from ..services.mistral_limiter import call_with_limit
 from ..services.ai_provider_manager import ai_provider_manager, AllProvidersFailedError
@@ -1229,25 +1230,25 @@ class CustomerSuccessAgent:
                 if order_match:
                     order_id = order_match.group(1)
                     await _emit("order_lookup", f"Finding order #{order_id}…")
-                    tool_results["order_status"] = await v3_tools.get_order_status(
-                        order_id,
-                        shop_domain=_brand_shopify_domain,
-                        access_token=_brand_shopify_token,
-                        # Ownership check: a bare order number must never surface another
-                        # customer's order data. customer_info["email"] is "" for an
-                        # unverified chat-widget visitor, which always fails the check.
-                        customer_email=customer_info.get("email") or "",
-                    )
-                    if tool_results["order_status"].get("success"):
-                        await _emit("order_found", "Shopify order found")
+                    # Order data is only fetched for a proven address. A chat
+                    # visitor's typed email is not proof (see order_verification).
+                    if identity_email(customer_info):
+                        tool_results["order_status"] = await v3_tools.get_order_status(
+                            order_id,
+                            shop_domain=_brand_shopify_domain,
+                            access_token=_brand_shopify_token,
+                            customer_email=identity_email(customer_info),
+                        )
+                        if tool_results["order_status"].get("success"):
+                            await _emit("order_found", "Shopify order found")
+                    else:
+                        tool_results["order_status"] = {"needs_verification": True, "order_number": order_id}
 
                 # "All my orders" is only ever looked up for the address the
                 # message actually came from. An address typed into the text is
                 # not proof of identity, and neither is anything a chat visitor
                 # says about themselves (chat needs order number + email).
-                customer_email = None
-                if customer_info.get("channel") != "chat":
-                    customer_email = customer_info.get("email") or None
+                customer_email = identity_email(customer_info) or None
 
                 if customer_email:
                     if "order_status" not in tool_results:
@@ -1257,41 +1258,6 @@ class CustomerSuccessAgent:
                         shop_domain=_brand_shopify_domain,
                         access_token=_brand_shopify_token,
                     )
-
-            # Identity-verification follow-up: this message names no order
-            # number of its own, but Luna's own prior reply on this ticket
-            # asked the customer to confirm the email used on a specific
-            # order (needs_email_verification, persisted on that outbound
-            # message - see STAGE 10 in message_processor.py). Re-run the
-            # SAME get_order_status lookup with the order number already
-            # known from this conversation and the newly supplied email -
-            # never re-ask for the order number, and never treat a bare
-            # email as sufficient without that prior request having
-            # genuinely happened. Deterministic (regex), no LLM call.
-            if "order_status" not in tool_results and ticket_id:
-                _verify_email_match = re.search(r'[\w.-]+@[\w.-]+\.\w+', _new_reply_text)
-                if _verify_email_match:
-                    try:
-                        from src.lib.supabase_client import supabase_select as _sel2
-                        _t_rows = await asyncio.to_thread(_sel2, "tickets", {"id": f"eq.{ticket_id}"})
-                        _t = _t_rows[0] if _t_rows else {}
-                        _last_outbound = next(
-                            (m for m in reversed(_t.get("messages") or []) if m.get("direction") in ("outbound", "draft")),
-                            None,
-                        )
-                        _pending_order_id = _t.get("detected_order_id")
-                        if _last_outbound and _last_outbound.get("needs_email_verification") and _pending_order_id:
-                            await _emit("order_lookup", f"Finding order #{_pending_order_id}…")
-                            tool_results["order_status"] = await v3_tools.get_order_status(
-                                _pending_order_id,
-                                shop_domain=_brand_shopify_domain,
-                                access_token=_brand_shopify_token,
-                                customer_email=_verify_email_match.group(0),
-                            )
-                            if tool_results["order_status"].get("success"):
-                                await _emit("order_found", "Shopify order found")
-                    except Exception as _pve:
-                        logger.warning(f"[Agent] Pending identity-verification lookup failed (non-blocking); error_type={type(_pve).__name__}")
 
             # Recommendation intent is checked first so a message like "Do you
             # have anything like the Galactic Space Boots?" is recognized as
@@ -1761,6 +1727,13 @@ class CustomerSuccessAgent:
                                         )
                             except Exception as _wce:
                                 logger.warning(f"[Agent] Cancellation window check failed (non-blocking); error_type={type(_wce).__name__}")
+                    elif order.get("needs_verification"):
+                        tool_context += (
+                            "IDENTITY VERIFICATION REQUIRED: you have not looked up any order. Do NOT state or "
+                            "guess anything about it, and do NOT say a request was submitted. Ask for the order "
+                            "number and the email used on the order, and say a 6-digit code will be emailed to "
+                            "that address to confirm it's them.\n"
+                        )
                     elif order.get("ownership_mismatch"):
                         # A real order was found in Shopify, but the identity
                         # on this conversation doesn't match it - never
@@ -2536,7 +2509,7 @@ class CustomerSuccessAgent:
         # of this method and now passes one too, to persist real events.
         return await self.process_customer_query(
             query,
-            customer_info,
+            {**(customer_info or {}), "channel": (channel or "email").lower()},
             tenant_id=tenant_id,
             store_id=store_id,
             ticket_id=ticket_id,

@@ -218,7 +218,7 @@ def test_chat_and_email_both_reach_the_same_eligibility_function():
     }
 
     for channel_customer_info in (
-        {"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+        {"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
         {"name": "Jane", "email": "jane@example.com", "channel": "email"},
     ):
         with patch.object(integration.actions, "check_return_eligibility", new=AsyncMock(return_value=eligible)) as mock_elig, \

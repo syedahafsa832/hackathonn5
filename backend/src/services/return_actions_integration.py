@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING, Callable, Awaitable
 
+from src.services.order_verification import identity_email
 from src.lib.supabase_client import supabase_select
 from src.services.intent_detector import intent_detector, IntentResult
 from src.services.policy_evidence import verify_time_window
@@ -104,6 +105,14 @@ class ReturnActionsIntegration:
             return result
 
         order_id, email = await self._extract_order_info(query, customer_info, existing_tool_results, intent_result, ticket_id=ticket_id)
+        if (customer_info.get("channel") or "email").lower() != "email" and not email:
+            # Nothing is looked up, staged or executed for an unproven visitor.
+            result["action_context"] = (
+                "IDENTITY VERIFICATION REQUIRED: nothing has been looked up or submitted. Ask for the order "
+                "number and the email used on the order, and say a 6-digit code will be emailed there to "
+                "confirm it's them. Do NOT say a request was received or queued."
+            )
+            return result
         logger.info(f"[ReturnActions] Support action intent received; intent={intent_type}; customer/order identifiers omitted.")
 
         # ── RESTORE ORDER (un-cancel) ───────────────────────────────────────
@@ -1868,12 +1877,8 @@ class ReturnActionsIntegration:
         is never overridden by stale conversation state."""
         import re
 
-        # Email from customer_info first
-        email = customer_info.get("email")
-        if not email:
-            m = re.search(r'[\w.-]+@[\w.-]+\.\w+', query)
-            if m:
-                email = m.group(0)
+        # Only a proven address; never one typed into the message.
+        email = identity_email(customer_info)
 
         # Order ID: LLM result > regex from query > existing tool results
         order_id = intent_result.order_id if intent_result else None
@@ -1905,9 +1910,6 @@ class ReturnActionsIntegration:
                     order_id = rows[0]["detected_order_id"]
             except Exception as e:
                 logger.warning(f"[ReturnActions] Ticket order-context lookup failed (non-blocking); error_type={type(e).__name__}")
-
-        if order_id and not email and existing_tool_results.get("orders_by_email"):
-            email = existing_tool_results["orders_by_email"].get("email")
 
         return order_id, email
 

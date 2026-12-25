@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request, Form
 from fastapi.responses import PlainTextResponse, StreamingResponse, HTMLResponse
 from pydantic import BaseModel
 
+from src.services import order_verification
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 
 logger = logging.getLogger(__name__)
@@ -255,6 +256,19 @@ async def _generate_reply(
     if original_status in ("closed", "resolved"):
         ticket_status_update = "open"
 
+    # Identity check first: it answers without the AI and costs no quota.
+    identity = await order_verification.handle(
+        {**ticket, "id": ticket_id, "messages": stored_msgs[:-1]}, brand, message, body.customer_email)
+    if identity.get("reply"):
+        stored_msgs.append({"direction": "outbound", "body": identity["reply"],
+                            "created_at": datetime.now(timezone.utc).isoformat()})
+        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {
+            "messages": stored_msgs, "updated_at": datetime.now(timezone.utc).isoformat()})
+        return ChatResponse(reply=identity["reply"], session_id=body.session_id, suggested_actions=[])
+    if identity.get("order_number"):
+        # The message was the code itself; give the agent the question instead.
+        full_query = f"{history_ctx}\n\nCustomer: I've confirmed my email. Please help with order #{identity['order_number']}."
+
     reservation = plan_service.reserve_ai_turn(tenant_id, ticket_id)
     if not reservation["allowed"]:
         supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {
@@ -287,6 +301,7 @@ async def _generate_reply(
             "name": body.customer_name or ticket.get("customer_name"),
             "email": body.customer_email or ticket.get("customer_email") or "",
             "channel": "chat",
+            "verified_email": identity.get("email"),
         }
 
         # Chat-mode formatting (short replies, no bullets) is driven by

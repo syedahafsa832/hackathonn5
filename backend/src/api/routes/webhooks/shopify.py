@@ -175,4 +175,6 @@ async def shopify_compliance_webhook(request: Request):
                 "webhook_id": webhook_id, "topic": topic, "shop": shop, "payload": json.loads(data),
             })
             logger.warning(f"[ShopifyPrivacy] {topic} recorded; complete it within 30 days")
+            from src.services.admin_alert_service import notify_privacy_request
+            notify_privacy_request(topic=topic, shop=shop, webhook_id=webhook_id)
     return {"status": "received"}

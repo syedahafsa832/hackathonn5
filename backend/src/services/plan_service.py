@@ -139,12 +139,11 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": 1,
         "gmail_accounts": 1,
-        # PROPOSED regular price (was $49). Needs final approval before launch.
         "price_monthly": 19,
         "label": "Starter",
     },
     "growth": {
-        "conversations_per_month": 300,  # PROPOSED (was 250 at $99)
+        "conversations_per_month": 300,
         "ai_replies_per_day": None,
         "emails_per_day": 20000,
         "shopify_actions_per_day": 2000,

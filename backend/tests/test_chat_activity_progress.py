@@ -93,7 +93,7 @@ def _run(query: str, *, order_status=None, inventory=None, recommendations=None,
          patch("src.lib.supabase_client.supabase_select", return_value=[]):
         result = run(customer_success_agent.process_customer_query(
             query=query,
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1",
             store_id="brand-1",
             ticket_id="ticket-1",
@@ -153,7 +153,7 @@ def test_order_with_live_tracking_also_surfaces_shipping_lookup_stage():
          patch("src.services.tracking_service.get_tracking_status", new=AsyncMock(return_value={"status": "in_transit"})):
         run(customer_success_agent.process_customer_query(
             query="where is my order #1234?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1",
             store_id="brand-1",
             ticket_id="ticket-1",
@@ -287,7 +287,7 @@ def test_style_check_stage_appears_when_a_brand_row_is_found():
          patch("src.services.reply_style_service.supabase_select", return_value=[]):
         run(customer_success_agent.process_customer_query(
             query="what are your store hours?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1",
             store_id="brand-1",
             ticket_id="ticket-1",
