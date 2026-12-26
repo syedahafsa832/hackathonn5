@@ -337,18 +337,18 @@ def test_secret_falls_back_to_AFTERSHIP_SECRET_env(monkeypatch):
         _reload_aftership_module()
 
 
-def test_missing_both_secret_env_vars_logs_once_and_disables_verification(monkeypatch, caplog):
+def test_missing_both_secret_env_vars_logs_once_and_rejects_everything(monkeypatch, caplog):
     monkeypatch.delenv("AFTERSHIP_WEBHOOK_SECRET", raising=False)
     monkeypatch.delenv("AFTERSHIP_SECRET", raising=False)
     with caplog.at_level("WARNING"):
         mod = _reload_aftership_module()
         warnings_at_load = len(caplog.records)
         assert mod.AFTERSHIP_WEBHOOK_SECRET is None
-        assert any("accepted unverified" in r.message for r in caplog.records)
+        assert any("every request is rejected" in r.message for r in caplog.records)
 
         # Calling verify repeatedly must not re-log the "not configured" warning per request.
-        assert mod.verify_aftership_webhook(b"data", "some-signature") is True
-        assert mod.verify_aftership_webhook(b"data", "some-signature") is True
+        assert mod.verify_aftership_webhook(b"data", "some-signature") is False
+        assert mod.verify_aftership_webhook(b"data", None) is False
         assert len(caplog.records) == warnings_at_load
     _reload_aftership_module()
 
@@ -380,14 +380,15 @@ def test_invalid_signature_is_rejected(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_malformed_webhook_payload_returns_400(monkeypatch):
-    monkeypatch.delenv("AFTERSHIP_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("AFTERSHIP_WEBHOOK_SECRET", "test-secret")
     monkeypatch.delenv("AFTERSHIP_SECRET", raising=False)
     mod = _reload_aftership_module()
     try:
         class _FakeRequest:
             def __init__(self, body):
                 self._body = body
-                self.headers = {}
+                sig = hmac.new(b"test-secret", body, hashlib.sha256).digest()
+                self.headers = {"aftership-hmac-sha256": base64.b64encode(sig).decode()}
 
             async def body(self):
                 return self._body
@@ -396,6 +397,16 @@ async def test_malformed_webhook_payload_returns_400(monkeypatch):
         with pytest.raises(HTTPException) as exc_info:
             await mod.aftership_webhook(req, BackgroundTasks())
         assert exc_info.value.status_code == 400
+    finally:
+        _reload_aftership_module()
+
+
+def test_unsigned_request_is_rejected_even_with_a_secret(monkeypatch):
+    monkeypatch.setenv("AFTERSHIP_WEBHOOK_SECRET", "test-secret")
+    mod = _reload_aftership_module()
+    try:
+        assert mod.verify_aftership_webhook(b"data", None) is False
+        assert mod.verify_aftership_webhook(b"data", "") is False
     finally:
         _reload_aftership_module()
 

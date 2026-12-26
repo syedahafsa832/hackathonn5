@@ -17,14 +17,14 @@ AFTERSHIP_WEBHOOK_SECRET = os.getenv("AFTERSHIP_WEBHOOK_SECRET") or os.getenv("A
 if not AFTERSHIP_WEBHOOK_SECRET:
     logger.warning(
         "Neither AFTERSHIP_WEBHOOK_SECRET nor AFTERSHIP_SECRET is set — "
-        "AfterShip webhook signature verification is disabled; incoming webhooks will be accepted unverified."
+        "AfterShip webhooks are disabled and every request is rejected."
     )
 
 def verify_aftership_webhook(data: bytes, signature_header: str) -> bool:
     """Verify AfterShip webhook signature (HMAC-SHA256)."""
+    # Fails closed: no configured secret or no signature means rejected.
     if not AFTERSHIP_WEBHOOK_SECRET or not signature_header:
-        # Secret not configured (already logged once at module load) or caller sent no signature.
-        return True
+        return False
     
     computed_signature = hmac.new(
         AFTERSHIP_WEBHOOK_SECRET.encode('utf-8'),
@@ -32,7 +32,7 @@ def verify_aftership_webhook(data: bytes, signature_header: str) -> bool:
         digestmod=hashlib.sha256
     ).digest()
     
-    return hmac.compare_digest(base64.b64encode(computed_signature).decode(), signature_header)
+    return hmac.compare_digest(base64.b64encode(computed_signature), signature_header.encode())
 
 async def process_aftership_event(event: str, msg: dict):
     """
@@ -88,7 +88,7 @@ async def process_aftership_event(event: str, msg: dict):
 async def aftership_webhook(request: Request, background_tasks: BackgroundTasks):
     """Main endpoint for AfterShip callbacks."""
     data = await request.body()
-    signature = request.headers.get('aftership-signature') or request.headers.get('x-aftership-signature')
+    signature = request.headers.get('aftership-hmac-sha256') or request.headers.get('aftership-signature') or request.headers.get('x-aftership-signature')
     
     if not verify_aftership_webhook(data, signature):
         logger.warning("Invalid AfterShip webhook signature")
