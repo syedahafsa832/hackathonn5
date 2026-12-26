@@ -32,8 +32,9 @@ class ActionsManager:
     def __init__(self):
         # Legacy single-store credentials — used only when tenant_id is not provided.
         # Real tenants must have their Shopify creds stored in the brands/tenants table.
-        self._legacy_shop_name = os.getenv("SHOPIFY_SHOP_NAME")
-        self._legacy_token = os.getenv("SHOPIFY_ACCESS_TOKEN")
+        # No server-wide store: every lookup must use the merchant's own token.
+        self._legacy_shop_name = None
+        self._legacy_token = None
         self.api_version = SHOPIFY_API_VERSION
 
     async def _get_refund_policy(self, brand_id: Optional[str]) -> Dict[str, Any]:

@@ -34,7 +34,7 @@ To onboard unrelated merchants by OAuth you need a public app. Keep the current 
 | `ENCRYPTION_SECRET` | If it is **not** set today, leave it unset: tokens are encrypted with `SECRET_KEY`, and adding a new value makes stored tokens unreadable. |
 | `API_BASE_URL` | Public backend URL, e.g. `https://customer-success-backend.onrender.com` |
 | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | From the app confirmed in step 1 |
-| `SHOPIFY_SCOPES` | Default is `read_products,read_inventory,read_content,read_legal_policies,read_orders,write_orders,write_draft_orders`. A value here overrides it. The local `.env` value lacks `read_content`, `read_legal_policies` and `write_draft_orders`, and lists `customer_read_customers`, which looks like a customer-account scope: check Render. |
+| `SHOPIFY_SCOPES` | Optional. The backend always requests what it needs; this only adds more. Remove it for a public app. The Dev Dashboard app must also list `read_legal_policies` and `write_draft_orders`. |
 | `SHOPIFY_GRAPHQL_VERSION` | Leave unset (`2026-10`). `SHOPIFY_API_VERSION` no longer affects store calls. |
 | `RESEND_API_KEY` and sender settings | Must work: verification codes and alerts are sent through it. |
 | `ADMIN_ALERT_EMAIL` | Set it to your inbox: privacy requests and early-access applications go there. |
@@ -69,6 +69,8 @@ If the secret has leaked, revoke it at once and accept that merchants must recon
 3. Store calls use the GraphQL Admin API (`backend/src/services/shopify_graphql.py`). Read queries were checked against a development store; **mutations (refund, cancel, reopen, address, draft order) have not been run against a store**. Run each once on a development store before a merchant uses them.
 4. Listing needs: privacy policy, support email, demo store, screencast of install → import → draft → approval.
 5. Registration fee ($19) and submission: your decision. Not paid, not submitted.
+
+A starting configuration is in `docs/shopify.app.public.toml.example`.
 
 ## 5. Billing through Shopify App Pricing **(approval)**
 

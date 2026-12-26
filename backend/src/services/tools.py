@@ -94,8 +94,9 @@ class V3Tools:
         (e.g. an unverified chat-widget visitor) always fails the check since it
         can never match a real order email."""
         try:
-            shop = shop_domain or self.shop_name
-            token = access_token or self.shopify_token
+            # Only the caller's own store. Falling back to a server-wide token
+            # would let one merchant read another store's orders.
+            shop, token = shop_domain, access_token
 
             logger.info("[Tools] Fetching order from Shopify; order, store, and credential identifiers omitted.")
 

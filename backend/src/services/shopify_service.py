@@ -118,7 +118,7 @@ def decrypt_token(value: str) -> str:
             return AESGCM(_get_aes256_key()).decrypt(nonce, ciphertext, None).decode()
         except Exception as e:
             logger.error(f"Shopify token decryption failed; error_type={type(e).__name__}")
-            return value
+            return ""  # never send ciphertext to Shopify; the store must be reconnected
     try:
         f = Fernet(_get_fernet_key())
         return f.decrypt(value.encode()).decode()

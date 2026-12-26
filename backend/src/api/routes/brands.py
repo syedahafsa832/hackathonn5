@@ -295,10 +295,8 @@ async def sync_brand_products(brand_id: str, tenant: TenantContext = Depends(get
         if not brand:
             raise HTTPException(status_code=404, detail="Brand not found")
 
-        # Create a sync service for this brand
+        # The service loads this brand's own store and token.
         sync_service = ShopifySyncService()
-        sync_service.shop_name = brand.get("shopify_shop_name")
-        sync_service.access_token = brand.get("_decrypted_token")
 
         # Start sync (async)
         await sync_service.sync_all_products(store_id=brand_id)
@@ -328,10 +326,8 @@ async def sync_brand_orders(brand_id: str, tenant: TenantContext = Depends(get_c
         if not brand:
             raise HTTPException(status_code=404, detail="Brand not found")
 
-        # Create a sync service for this brand
+        # The service loads this brand's own store and token.
         sync_service = ShopifySyncService()
-        sync_service.shop_name = brand.get("shopify_shop_name")
-        sync_service.access_token = brand.get("_decrypted_token")
 
         # Start sync (async)
         await sync_service.sync_all_orders(store_id=brand_id)

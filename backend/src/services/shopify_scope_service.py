@@ -62,6 +62,8 @@ def clear_blocked(brand_id: str) -> None:
 
 def missing_scopes(granted: List[str], required: List[str]) -> List[str]:
     granted_set = set(granted or [])
+    # Shopify omits read_x from the granted list when write_x is granted.
+    granted_set |= {"read_" + s[len("write_"):] for s in granted_set if s.startswith("write_")}
     return [s for s in required if s not in granted_set]
 
 
