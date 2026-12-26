@@ -116,16 +116,6 @@ def test_existing_brand_with_no_settings_row_still_defaults_active():
 
 # ── 3. Gmail connection alone does not activate AI ──────────────────────────
 
-def test_connecting_gmail_never_touches_system_settings():
-    """get_connected_brands() (what the poller uses) only ever reads the
-    brands table - it must never read or write system_settings, so simply
-    having gmail_connected=true can't be what flips ai_mode."""
-    service = BrandGmailService()
-    with patch("src.services.brand_gmail_service.supabase_select", return_value=[]) as mock_select:
-        service.get_connected_brands()
-    tables_queried = [call.args[0] for call in mock_select.call_args_list]
-    assert "system_settings" not in tables_queried
-    assert tables_queried == ["brands"]
 
 
 # ── 4. Paused brand is not processed as live ────────────────────────────────

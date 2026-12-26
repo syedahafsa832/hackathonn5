@@ -53,13 +53,6 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
         }
     )
 
-@app.get("/debug/order/{order_id}")
-async def debug_order(order_id: str):
-    """Debug endpoint to test order lookup from Shopify."""
-    from src.services.tools import v3_tools
-    result = await v3_tools.get_order_status(order_id)
-    return result
-
 @app.get("/status")
 async def status():
     return {"message": "Customer Success AI Agent API - Supabase Mode Active"}
@@ -387,6 +380,26 @@ try:
       logger.info("✓ Upgrade requests router registered")
     except Exception as e:
       logger.warning(f"Failed to register upgrade requests router: {e}")
+
+    try:
+      from src.api.routes.billing import router as billing_router
+      register_router(billing_router, prefix="/api/v2")
+      logger.info("✓ Billing router registered")
+    except Exception as e:
+      logger.warning(f"Failed to register billing router: {e}")
+
+    try:
+      from src.api.routes.preview import router as preview_router
+      register_router(preview_router, prefix="/api/v2")
+      logger.info("✓ Interview preview router registered")
+    except Exception as e:
+      logger.warning(f"Failed to register preview router: {e}")
+
+    try:
+      from src.api.routes.early_access import router as early_access_router
+      register_router(early_access_router, prefix="/api/v2")
+    except Exception as e:
+      logger.warning(f"Failed to register early access router: {e}")
 
     try:
       from src.api.routes.v2_brands import router as v2_brands_router

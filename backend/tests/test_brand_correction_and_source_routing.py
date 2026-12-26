@@ -90,7 +90,7 @@ def _run_query(query, order_status_result, customer_email="jane@example.com"):
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query=query,
-            customer_info={"name": "Jane", "email": customer_email, "channel": "chat"},
+            customer_info={"name": "Jane", "email": customer_email, "channel": "chat", "verified_email": customer_email},
             tenant_id="tenant-1",
             store_id="brand-1",
             ticket_id="ticket-1",
@@ -228,7 +228,7 @@ def _run_shopify_question(query, tool_patch_target, tool_return_value, extra_pat
             stack.enter_context(p)
         result = run(customer_success_agent.process_customer_query(
             query=query,
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1",
             store_id="brand-1",
             ticket_id="ticket-1",
@@ -339,7 +339,7 @@ def test_shopify_question_survives_rag_raising_an_exception():
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query="What is your return policy?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
     assert result.get("reply_body")
@@ -369,7 +369,7 @@ def test_sizing_policy_question_still_uses_kb_not_a_false_positive_inventory_mat
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query="What's your sizing policy?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
 
@@ -399,7 +399,7 @@ def test_policy_question_uses_kb_retrieval():
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query="What is your return policy?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
 
@@ -424,7 +424,7 @@ def test_policy_question_does_not_fabricate_when_kb_retrieval_fails():
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query="What is your return policy?",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
 
@@ -465,7 +465,7 @@ def test_embedding_failure_does_not_break_a_general_conversation_with_no_rag_nee
          patch("src.services.intent_detector.intent_detector.detect", new=AsyncMock(return_value=IntentResult(action_type="none", order_id=None, raw_address=None, confidence=0.9, source="llm"))):
         result = run(customer_success_agent.process_customer_query(
             query="hi there!",
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
     assert result.get("reply_body")

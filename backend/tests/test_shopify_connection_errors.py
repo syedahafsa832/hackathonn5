@@ -60,7 +60,7 @@ async def test_expired_or_invalid_401_shows_reconnect_message():
     manager = BrandManager()
     brand = {"id": BRAND_ID, "shopify_shop_name": "teststore", "_decrypted_token": "tok"}
     with patch.object(manager, "get_brand", return_value=brand), \
-         patch("src.services.brand_manager.requests.get", return_value=_fake_response(401)):
+         patch("src.services.shopify_graphql.requests.post", return_value=_fake_response(401)):
         result = await manager.test_connection(BRAND_ID)
 
     assert result["success"] is False
@@ -73,7 +73,7 @@ async def test_permission_403_shows_permission_message():
     manager = BrandManager()
     brand = {"id": BRAND_ID, "shopify_shop_name": "teststore", "_decrypted_token": "tok"}
     with patch.object(manager, "get_brand", return_value=brand), \
-         patch("src.services.brand_manager.requests.get", return_value=_fake_response(403)):
+         patch("src.services.shopify_graphql.requests.post", return_value=_fake_response(403)):
         result = await manager.test_connection(BRAND_ID)
 
     assert result["success"] is False
@@ -86,7 +86,7 @@ async def test_temporary_5xx_shows_temporary_problem_message():
     manager = BrandManager()
     brand = {"id": BRAND_ID, "shopify_shop_name": "teststore", "_decrypted_token": "tok"}
     with patch.object(manager, "get_brand", return_value=brand), \
-         patch("src.services.brand_manager.requests.get", return_value=_fake_response(503)):
+         patch("src.services.shopify_graphql.requests.post", return_value=_fake_response(503)):
         result = await manager.test_connection(BRAND_ID)
 
     assert result["success"] is False
@@ -100,7 +100,7 @@ async def test_network_exception_never_leaks_raw_exception_text():
     brand = {"id": BRAND_ID, "shopify_shop_name": "bogus-store-name", "_decrypted_token": "tok"}
     raw_error = "HTTPSConnectionPool(host='bogus-store-name.myshopify.com'): [Errno -2] Name or service not known"
     with patch.object(manager, "get_brand", return_value=brand), \
-         patch("src.services.brand_manager.requests.get", side_effect=Exception(raw_error)):
+         patch("src.services.shopify_graphql.requests.post", side_effect=Exception(raw_error)):
         result = await manager.test_connection(BRAND_ID)
 
     assert result["success"] is False
@@ -115,9 +115,9 @@ async def test_successful_connection_still_returns_shop_details():
     brand = {"id": BRAND_ID, "shopify_shop_name": "teststore", "_decrypted_token": "tok"}
     ok_resp = MagicMock()
     ok_resp.status_code = 200
-    ok_resp.json.return_value = {"shop": {"name": "Test Store", "domain": "teststore.myshopify.com", "plan_name": "basic", "currency": "USD"}}
+    ok_resp.json.return_value = {"data": {"shop": {"name": "Test Store", "primaryDomain": {"host": "teststore.myshopify.com"}, "plan": {"publicDisplayName": "basic"}, "currencyCode": "USD"}}}
     with patch.object(manager, "get_brand", return_value=brand), \
-         patch("src.services.brand_manager.requests.get", return_value=ok_resp):
+         patch("src.services.shopify_graphql.requests.post", return_value=ok_resp):
         result = await manager.test_connection(BRAND_ID)
 
     assert result["success"] is True

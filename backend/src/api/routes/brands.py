@@ -295,15 +295,8 @@ async def sync_brand_products(brand_id: str, tenant: TenantContext = Depends(get
         if not brand:
             raise HTTPException(status_code=404, detail="Brand not found")
 
-        # Create a sync service for this brand
+        # The service loads this brand's own store and token.
         sync_service = ShopifySyncService()
-        sync_service.shop_name = brand.get("shopify_shop_name")
-        sync_service.access_token = brand.get("_decrypted_token")
-        sync_service.base_url = f"https://{sync_service.shop_name}.myshopify.com/admin/api/{sync_service.api_version}"
-        sync_service.headers = {
-            "X-Shopify-Access-Token": sync_service.access_token,
-            "Content-Type": "application/json"
-        }
 
         # Start sync (async)
         await sync_service.sync_all_products(store_id=brand_id)
@@ -333,15 +326,8 @@ async def sync_brand_orders(brand_id: str, tenant: TenantContext = Depends(get_c
         if not brand:
             raise HTTPException(status_code=404, detail="Brand not found")
 
-        # Create a sync service for this brand
+        # The service loads this brand's own store and token.
         sync_service = ShopifySyncService()
-        sync_service.shop_name = brand.get("shopify_shop_name")
-        sync_service.access_token = brand.get("_decrypted_token")
-        sync_service.base_url = f"https://{sync_service.shop_name}.myshopify.com/admin/api/{sync_service.api_version}"
-        sync_service.headers = {
-            "X-Shopify-Access-Token": sync_service.access_token,
-            "Content-Type": "application/json"
-        }
 
         # Start sync (async)
         await sync_service.sync_all_orders(store_id=brand_id)

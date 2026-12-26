@@ -164,8 +164,8 @@ def test_cancellation_request_outside_window_is_declined_not_escalated_not_stage
     # facing text itself — it must explicitly forbid the reported bug's
     # hedge ("your order might still be within the window") rather than
     # leaving the model free to guess.
-    assert "factually" in result["action_context"].lower()
-    assert "never say it 'might' still qualify" in result["action_context"]
+    assert "do NOT say it 'might still' be eligible" in result["action_context"]
+    assert "can no longer be cancelled" in result["action_context"] or "longer be cancelled" in result["action_context"]
 
 
 # 10. Example from the spec: order placed 45 minutes ago, 2h window -> continues through existing flow

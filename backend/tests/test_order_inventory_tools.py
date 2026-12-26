@@ -235,7 +235,7 @@ def test_get_order_status_shipped_order_with_real_tracking():
         "shipment_status": "in_transit",
         "created_at": "2026-01-02T00:00:00Z",
     }])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1001", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     assert result["status"] == "fulfilled"
@@ -246,7 +246,7 @@ def test_get_order_status_shipped_order_with_real_tracking():
 def test_get_order_status_unshipped_order_has_no_tracking():
     tools = V3Tools()
     payload = _order_payload(fulfillment_status=None, fulfillments=[])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1002", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     assert result["status"] == "unfulfilled"
@@ -262,7 +262,7 @@ def test_get_order_status_shipped_order_missing_tracking_number():
         "shipment_status": None,
         "created_at": "2026-01-02T00:00:00Z",
     }])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1003", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     assert result["status"] == "fulfilled"
@@ -271,7 +271,7 @@ def test_get_order_status_shipped_order_missing_tracking_number():
 
 def test_get_order_status_shopify_api_failure_returns_error_not_crash():
     tools = V3Tools()
-    with patch("src.services.tools.requests.get", side_effect=Exception("connection refused")):
+    with patch("src.services.tools.shopify_graphql.call", side_effect=Exception("connection refused")):
         result = run(tools.get_order_status("1004", shop_domain="test.myshopify.com", access_token="tok"))
     assert "error" in result
     assert "success" not in result
@@ -292,7 +292,7 @@ def test_get_order_status_shopify_api_failure_returns_error_not_crash():
 def test_get_order_status_nonexistent_order_returns_error_not_invented():
     tools = V3Tools()
     empty = {"orders": []}
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, empty)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=empty):
         result = run(tools.get_order_status("999999", shop_domain="test.myshopify.com", access_token="tok"))
     assert "error" in result
     assert "success" not in result
@@ -301,7 +301,7 @@ def test_get_order_status_nonexistent_order_returns_error_not_invented():
 def test_get_order_status_cancelled_order_reports_cancelled():
     tools = V3Tools()
     payload = _order_payload(fulfillment_status=None, cancelled_at="2026-01-03T00:00:00Z")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1005", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     assert result["cancelled_at"] == "2026-01-03T00:00:00Z"
@@ -314,7 +314,7 @@ def test_get_order_status_partially_fulfilled_order():
         "tracking_company": "USPS", "shipment_status": "in_transit",
         "created_at": "2026-01-02T00:00:00Z",
     }])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1006", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     assert result["status"] == "partial"
@@ -332,7 +332,7 @@ def test_get_order_status_multiple_fulfillments_preserves_every_shipment():
         {"tracking_number": "SECOND-SHIPMENT", "tracking_url": None,
          "tracking_company": "FedEx", "shipment_status": "in_transit", "created_at": "2026-01-03T00:00:00Z"},
     ])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1007", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True
     # Backward-compatible single-shipment fields mirror the first fulfillment.
@@ -351,7 +351,7 @@ def test_get_order_status_single_fulfillment_reports_count_one():
         "tracking_number": "ONLY-SHIPMENT", "tracking_url": None,
         "tracking_company": "UPS", "shipment_status": "in_transit", "created_at": "2026-01-02T00:00:00Z",
     }])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1009", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["fulfillment_count"] == 1
     assert result["fulfillments"][0]["tracking_number"] == "ONLY-SHIPMENT"
@@ -360,7 +360,7 @@ def test_get_order_status_single_fulfillment_reports_count_one():
 def test_get_order_status_no_fulfillments_reports_count_zero():
     tools = V3Tools()
     payload = _order_payload(fulfillment_status=None, fulfillments=[])
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1010", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["fulfillment_count"] == 0
     assert result["fulfillments"] == []
@@ -369,7 +369,7 @@ def test_get_order_status_no_fulfillments_reports_count_zero():
 def test_get_order_status_customer_email_matches_owner_returns_data():
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="fulfilled", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status(
             "1008", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="Owner@Example.com",  # case-insensitive match
@@ -383,7 +383,7 @@ def test_get_order_status_customer_email_mismatch_blocks_access():
     another customer's order data."""
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="fulfilled", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status(
             "1008", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="attacker@example.com",
@@ -398,7 +398,7 @@ def test_get_order_status_no_customer_email_blocks_access():
     just by guessing a valid order number."""
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="fulfilled", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status(
             "1008", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="",
@@ -414,7 +414,7 @@ def test_get_order_status_cancelled_order_with_matching_email_returns_full_data(
     guards a MISMATCHED or unverified identity."""
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="unfulfilled", cancelled_at="2026-08-22T06:23:54Z", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status(
             "1013", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="owner@example.com",
@@ -430,7 +430,7 @@ def test_get_order_status_ownership_mismatch_is_flagged_distinctly_from_not_foun
     give an honest answer without ever disclosing the real order's data."""
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="fulfilled", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         mismatch_result = run(tools.get_order_status(
             "1008", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="someone-else@example.com",
@@ -438,7 +438,7 @@ def test_get_order_status_ownership_mismatch_is_flagged_distinctly_from_not_foun
     assert mismatch_result["ownership_mismatch"] is True
     assert "success" not in mismatch_result
 
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, {"orders": []})):
+    with patch("src.services.tools.shopify_graphql.call", return_value={"orders": []}):
         not_found_result = run(tools.get_order_status(
             "9999", shop_domain="test.myshopify.com", access_token="tok",
             customer_email="someone-else@example.com",
@@ -452,6 +452,6 @@ def test_get_order_status_customer_email_none_preserves_backward_compat():
     to check against. Documents the opt-in nature of the check."""
     tools = V3Tools()
     payload = _order_payload(fulfillment_status="fulfilled", email="owner@example.com")
-    with patch("src.services.tools.requests.get", return_value=_FakeResp(200, payload)):
+    with patch("src.services.tools.shopify_graphql.call", return_value=payload):
         result = run(tools.get_order_status("1008", shop_domain="test.myshopify.com", access_token="tok"))
     assert result["success"] is True

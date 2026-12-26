@@ -387,6 +387,11 @@ const api = {
     return res.data;
   },
 
+  getAdminEarlyAccess: async () => {
+    const res = await client.get('/api/v2/admin/early-access');
+    return res.data;
+  },
+
   getAdminUpgradeRequests: async () => {
     const res = await client.get('/api/v2/admin/upgrade-requests');
     return res.data;

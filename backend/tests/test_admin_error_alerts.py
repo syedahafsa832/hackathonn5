@@ -95,7 +95,7 @@ def test_unhandled_exception_sends_admin_email():
     assert to_email == admin_alert_service.ADMIN_ALERT_EMAIL
     assert "tResolv ERROR" in subject
     assert "ValueError" in body
-    assert "something truly unexpected broke" in body
+    assert "something truly unexpected broke" not in body
 
 
 def test_explicit_5xx_http_exception_sends_admin_email():
@@ -183,7 +183,8 @@ def test_redaction_applied_before_email_is_sent():
 
     _, _, body = mock_send.call_args[0]
     assert "sk-super-secret-value-123" not in body
-    assert "[REDACTED]" in body
+    assert "auth failed" not in body  # raw exception text is never sent at all
+    assert "/boom-secret" in body
 
 
 # ── 3. Dedup / rate limiting ─────────────────────────────────────────────

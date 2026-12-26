@@ -455,6 +455,23 @@ class UnifiedMessageProcessor:
                         "limit_info": ai_limit_check,
                     }
 
+            # Atomic claim on plan capacity, so simultaneous messages can never
+            # exceed the limit. The message is already saved on the ticket.
+            reservation = plan_service.reserve_ai_turn(tenant_id, early_ticket_id)
+            if not reservation["allowed"]:
+                escalation_reason = (
+                    "You've used all 25 AI replies included in your free trial. Upgrade to continue automating support."
+                    if reservation.get("reason") == "trial_limit_reached"
+                    else "You've used all the AI-assisted conversations in your plan for this billing period. This case is waiting for your team."
+                )
+                if early_ticket_id:
+                    await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{early_ticket_id}"}, {
+                        "status": "requires_human",
+                        "escalation_reason": escalation_reason,
+                    })
+                    await _log_ticket_event(early_ticket_id, store_id, "requires_human", escalation_reason)
+                return {"ticket_id": early_ticket_id, "status": "ai_reply_limit_reached", "limit_info": reservation}
+
             # ========== STAGE 5: AI ANALYSIS ==========
             # customer_info["history"] - _construct_v3_prompt() defaults this to
             # the literal string "New customer" whenever it's absent, which is
@@ -498,6 +515,7 @@ class UnifiedMessageProcessor:
             # falls through to the normal escalation below rather than
             # silently dropping the message with nothing to retry against.
             if ai_result.get("provider_outage") and early_ticket_id:
+                plan_service.release_ai_turn(reservation)
                 from src.services import provider_retry_service
                 attempts = ai_result.get("provider_attempts") or []
                 await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{early_ticket_id}"}, {
@@ -521,6 +539,9 @@ class UnifiedMessageProcessor:
             # without it, so reply_body alone can't detect a real generation.
             # A failed AI call must never consume trial/plan quota.
             if ai_result.get("reply_body") and ai_result.get("ai_reply_generated"):
+                if reservation.get("unit") == "conversation" and not plan_service.luna_assisted(ai_result):
+                    plan_service.release_ai_turn(reservation)
+                    reservation = None
                 plan_service.record_ai_reply_event(
                     tenant_id,
                     brand_id=store_id,
@@ -533,7 +554,10 @@ class UnifiedMessageProcessor:
                     ticket_id=early_ticket_id,
                     customer_identifier=customer_email,
                     model_used=ai_result.get("model_used"),
+                    reservation=reservation,
                 )
+            else:
+                plan_service.release_ai_turn(reservation)
 
             confidence = ai_result.get("confidence_score", 0) / 100.0
             intent = ai_result.get("intent", "unknown")
@@ -894,6 +918,13 @@ class UnifiedMessageProcessor:
                 provider_retry_service.mark_cancelled(retry_row["id"], "ai_reply_limit_reached")
                 return {"outcome": "cancelled", "reason": "ai_reply_limit_reached"}
 
+        reservation = plan_service.reserve_ai_turn(tenant_id, ticket_id)
+        if not reservation["allowed"]:
+            await asyncio.to_thread(supabase_update, "tickets", {"id": f"eq.{ticket_id}"}, {"status": "requires_human"})
+            await _log_ticket_event(ticket_id, store_id, "requires_human", "AI usage limit reached for your plan")
+            provider_retry_service.mark_cancelled(retry_row["id"], "ai_reply_limit_reached")
+            return {"outcome": "cancelled", "reason": "ai_reply_limit_reached"}
+
         customer = await supabase_service.get_or_create_customer(email=customer_email, store_id=store_id, name=customer_name)
         history = await self._build_customer_history(customer_email, store_id, ticket_id, messages)
         if history:
@@ -911,16 +942,23 @@ class UnifiedMessageProcessor:
         )
 
         if ai_result.get("provider_outage"):
+            plan_service.release_ai_turn(reservation)
             # Still no provider available — provider_retry_worker.py reschedules/exhausts this row.
             return {"outcome": "retryable_failure", "error": ai_result.get("escalation_reason", "")}
 
         if ai_result.get("reply_body") and ai_result.get("ai_reply_generated") and tenant_id:
+            if reservation.get("unit") == "conversation" and not plan_service.luna_assisted(ai_result):
+                plan_service.release_ai_turn(reservation)
+                reservation = None
             plan_service.record_ai_reply_event(
                 tenant_id, brand_id=store_id,
                 channel="gmail" if channel == "email" else channel,
                 ticket_id=ticket_id, customer_identifier=customer_email,
                 model_used=ai_result.get("model_used"),
+                reservation=reservation,
             )
+        else:
+            plan_service.release_ai_turn(reservation)
 
         confidence = ai_result.get("confidence_score", 0) / 100.0
         intent = ai_result.get("intent", "unknown")
@@ -979,9 +1017,9 @@ class UnifiedMessageProcessor:
 
         email_actually_sent = False
         if should_auto_reply and reply_body and auto_reply_enabled and channel == "email":
-            await self._send_email_with_logging(customer_email, subject, ai_result, ticket_id, store_id=store_id)
-            email_actually_sent = True
-            await _log_ticket_event(ticket_id, store_id, "sent", "Email sent")
+            email_actually_sent = await self._send_email_with_logging(customer_email, subject, ai_result, ticket_id, store_id=store_id)
+            if email_actually_sent:
+                await _log_ticket_event(ticket_id, store_id, "sent", "Email sent")
         elif routing["status"] in ("escalated", "requires_human"):
             await _log_ticket_event(ticket_id, store_id, "escalated", update_fields.get("escalation_reason") or "Escalated for human review")
         elif routing["status"] in ("ai_suggested", "auto_resolved_review"):

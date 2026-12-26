@@ -15,7 +15,7 @@ the brand-scoped Shopify routes.
 import os
 import logging
 import httpx
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse
 from typing import Optional
 from urllib.parse import quote
@@ -33,6 +33,7 @@ def _frontend_url() -> str:
 
 @router.get("/shopify/oauth/callback")
 async def shopify_oauth_callback(
+    request: Request,
     code: Optional[str] = Query(None),
     shop: Optional[str] = Query(None),
     state: Optional[str] = Query(None),
@@ -44,7 +45,8 @@ async def shopify_oauth_callback(
     access-token flow uses."""
     frontend_url = _frontend_url()
 
-    from src.services.shopify_oauth import verify_state, normalize_shop_domain
+    from src.services.shopify_oauth import verify_state, normalize_shop_domain, verify_callback_hmac, consume_state
+    from src.services.shopify_tokens import token_fields
 
     # Best-effort: recover which dashboard page to return to even on an
     # error path, so a connection started from Settings doesn't dump the
@@ -55,6 +57,10 @@ async def shopify_oauth_callback(
 
     def redirect(qs: str) -> RedirectResponse:
         return RedirectResponse(f"{frontend_url}/{return_to}?{qs}")
+
+    if not verify_callback_hmac(list(request.query_params.multi_items()), os.getenv("SHOPIFY_CLIENT_SECRET")):
+        logger.warning("[ShopifyOAuth] Callback signature invalid")
+        return redirect("shopify_error=invalid_state")
 
     if error:
         logger.warning(f"[ShopifyOAuth] Denied by merchant: {error}")
@@ -69,12 +75,19 @@ async def shopify_oauth_callback(
 
     brand_id = state_data.get("brand_id")
     requested_shop = state_data.get("shop")
-    callback_shop = normalize_shop_domain(shop)
+    try:
+        callback_shop = normalize_shop_domain(shop)
+    except ValueError:
+        return redirect("shopify_error=invalid_state")
     if callback_shop != requested_shop:
         # Shopify's own `shop` param should always match what we sent it to
         # authorize against — if it doesn't, something is wrong enough to
         # not trust this exchange.
         logger.warning(f"[ShopifyOAuth] Shop mismatch: requested {requested_shop}, callback said {callback_shop}")
+        return redirect("shopify_error=invalid_state")
+
+    if not consume_state(state_data.get("nonce")):
+        logger.warning("[ShopifyOAuth] State already used or unknown")
         return redirect("shopify_error=invalid_state")
 
     client_id = os.getenv("SHOPIFY_CLIENT_ID")
@@ -84,12 +97,13 @@ async def shopify_oauth_callback(
         async with httpx.AsyncClient(timeout=15.0) as http_client:
             token_resp = await http_client.post(
                 f"https://{callback_shop}/admin/oauth/access_token",
-                json={"client_id": client_id, "client_secret": client_secret, "code": code},
+                json={"client_id": client_id, "client_secret": client_secret, "code": code, "expiring": 1},
             )
         if token_resp.status_code != 200:
-            logger.error(f"[ShopifyOAuth] Token exchange failed ({token_resp.status_code}): {token_resp.text[:300]}")
+            logger.error(f"[ShopifyOAuth] Token exchange failed; status_code={token_resp.status_code}")
             return redirect("shopify_error=token_exchange_failed")
-        access_token = token_resp.json().get("access_token")
+        token_payload = token_resp.json()
+        access_token = token_payload.get("access_token")
         if not access_token:
             return redirect("shopify_error=token_exchange_failed")
     except Exception as e:
@@ -107,7 +121,8 @@ async def shopify_oauth_callback(
     tenant_id = brands[0].get("tenant_id")
 
     try:
-        result = await _connect_shopify_credentials(brand_id, tenant_id, callback_shop, access_token)
+        result = await _connect_shopify_credentials(
+            brand_id, tenant_id, callback_shop, access_token, token_data=token_fields(token_payload))
     except Exception as e:
         logger.error(f"[ShopifyOAuth] Connect error: {e}")
         return redirect("shopify_error=connection_failed")

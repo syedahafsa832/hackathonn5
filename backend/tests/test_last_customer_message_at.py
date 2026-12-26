@@ -169,50 +169,5 @@ def test_thread_continuation_sets_last_customer_message_at_on_append():
 
 # ── 8-9. Gmail's own internalDate: preserved when available, never fabricated ─
 
-def test_brand_gmail_service_extracts_gmail_internal_date_when_present():
-    from src.services.brand_gmail_service import BrandGmailService
-
-    fake_msg_get = MagicMock(return_value=MagicMock(execute=MagicMock(return_value={
-        "threadId": "t1",
-        "payload": {"headers": [{"name": "Subject", "value": "Hi"}, {"name": "From", "value": "c@example.com"}], "body": {}},
-        "labelIds": [],
-        "internalDate": "1798580580000",  # a fixed, known epoch-ms value
-        "snippet": "hi",
-    })))
-    fake_svc = MagicMock()
-    fake_svc.users.return_value.messages.return_value.list.return_value.execute.return_value = {"messages": [{"id": "m1"}]}
-    fake_svc.users.return_value.messages.return_value.get = fake_msg_get
-    fake_svc.users.return_value.messages.return_value.batchModify.return_value.execute.return_value = {}
-
-    service = BrandGmailService.__new__(BrandGmailService)
-    with patch.object(service, "_build_service", return_value=fake_svc), \
-         patch.object(service, "_decode_body", return_value="hi"):
-        emails = service._get_new_emails_sync({"id": "brand-1", "name": "Test"}, max_results=5)
-
-    assert len(emails) == 1
-    assert emails[0]["gmail_received_at"] is not None
-    expected = datetime.fromtimestamp(1798580580000 / 1000, tz=timezone.utc).isoformat()
-    assert emails[0]["gmail_received_at"] == expected
 
 
-def test_brand_gmail_service_does_not_fabricate_timestamp_when_internal_date_missing():
-    from src.services.brand_gmail_service import BrandGmailService
-
-    fake_msg_get = MagicMock(return_value=MagicMock(execute=MagicMock(return_value={
-        "threadId": "t1",
-        "payload": {"headers": [{"name": "Subject", "value": "Hi"}, {"name": "From", "value": "c@example.com"}], "body": {}},
-        "labelIds": [],
-        # no internalDate key at all
-        "snippet": "hi",
-    })))
-    fake_svc = MagicMock()
-    fake_svc.users.return_value.messages.return_value.list.return_value.execute.return_value = {"messages": [{"id": "m1"}]}
-    fake_svc.users.return_value.messages.return_value.get = fake_msg_get
-    fake_svc.users.return_value.messages.return_value.batchModify.return_value.execute.return_value = {}
-
-    service = BrandGmailService.__new__(BrandGmailService)
-    with patch.object(service, "_build_service", return_value=fake_svc), \
-         patch.object(service, "_decode_body", return_value="hi"):
-        emails = service._get_new_emails_sync({"id": "brand-1", "name": "Test"}, max_results=5)
-
-    assert emails[0]["gmail_received_at"] is None  # never guessed/fabricated

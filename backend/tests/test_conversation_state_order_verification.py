@@ -153,7 +153,7 @@ MATCHING_ORDER = {"success": True, "order_number": "1013", "order_id": "1013", "
                    "total_amount": "120.00", "items": [], "created_at": "2026-08-21T12:26:24Z"}
 
 
-def test_quoted_earlier_email_in_thread_is_not_used_instead_of_the_new_one():
+def test_emails_typed_or_quoted_in_a_thread_never_unlock_an_order():
     ticket = {
         "id": "ticket-1", "detected_order_id": "1013",
         "messages": [{"direction": "outbound", "needs_email_verification": True}],
@@ -181,6 +181,5 @@ def test_quoted_earlier_email_in_thread_is_not_used_instead_of_the_new_one():
             tenant_id="tenant-1", store_id="brand-1", ticket_id="ticket-1",
         ))
 
-    mock_get_order_status.assert_awaited_once_with(
-        "1013", shop_domain=None, access_token=None, customer_email="customer10@example.com",
-    )
+    # Neither the new nor the quoted address is proof: only the sender's is.
+    mock_get_order_status.assert_not_awaited()

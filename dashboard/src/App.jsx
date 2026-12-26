@@ -22,12 +22,17 @@ import QuarantineQueue from './pages/QuarantineQueue';
 import Admin from './pages/Admin';
 import Profile from './pages/Profile';
 import Upgrade from './pages/Upgrade';
+import Pay from './pages/Pay';
 import Sandbox from './pages/Sandbox';
 
 function ProtectedRoute({ children }) {
   const token = localStorage.getItem('resolv_token');
   const location = useLocation();
-  if (!token) return <Navigate to="/login" replace />;
+  if (!token) {
+    // Someone arriving to subscribe: bring them back after signing in.
+    if (location.pathname === '/upgrade') localStorage.setItem('after_auth', '/upgrade');
+    return <Navigate to="/login" replace />;
+  }
   return (
     <Layout>
       {/* key resets the boundary when navigating to a different page/ticket
@@ -67,6 +72,7 @@ export default function App() {
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute><Admin /></ProtectedRoute>} />
         <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+        <Route path="/pay" element={<Pay />} />
         <Route path="/upgrade" element={<ProtectedRoute><Upgrade /></ProtectedRoute>} />
         <Route path="/sandbox/:scenarioId?" element={<ProtectedRoute><Sandbox /></ProtectedRoute>} />
         <Route path="/onboarding" element={<OnboardingRoute><Onboarding /></OnboardingRoute>} />

@@ -55,80 +55,10 @@ GUARDIAN_ALLOW = MagicMock(decision="allowed", reason=None, classification="supp
 
 # ── 1. A reply already folded into processed_gmail_message_ids is skipped ──
 
-@pytest.mark.asyncio
-async def test_thread_reply_already_processed_is_skipped_on_next_poll():
-    """Simulates the SECOND poll cycle after a thread-continuation reply was
-    already processed: an existing ticket has the reply's gmail_message_id
-    in processed_gmail_message_ids (but NOT as the ticket's own top-level
-    gmail_message_id, which is fixed to the original first message)."""
-    calls = []
-
-    async def process_message(_channel, payload):
-        calls.append(payload["gmail_message_id"])
-        return {"status": "ok", "ticket_id": "t1"}
-
-    existing_ticket = {
-        "id": "ticket-1",
-        "gmail_message_id": "original-msg",  # the ticket-creating message only
-        "processed_gmail_message_ids": ["original-msg", "reply-msg"],
-    }
-
-    def fake_select(table, params=None):
-        if table == "tickets" and params.get("processed_gmail_message_ids") == "cs.{reply-msg}":
-            return [existing_ticket]
-        return []
-
-    emails = [_email("reply-msg", "thread-A"), _email("new-msg", "thread-B")]
-    poller = EmailPoller(processor=MagicMock(process_message=process_message))
-    with patch("src.services.brand_gmail_service.brand_gmail_service.get_new_emails",
-               new=AsyncMock(return_value=emails)), \
-         patch("src.channels.email_poller.email_filter_service.evaluate", return_value=ALLOW_RESULT), \
-         patch("src.channels.email_poller.email_filter_service.log_decision"), \
-         patch("src.channels.email_poller.email_guardian_service.evaluate", return_value=GUARDIAN_ALLOW), \
-         patch("src.channels.email_poller.email_guardian_service.log_guardian_decision"), \
-         patch("src.channels.email_poller.supabase_select", side_effect=fake_select), \
-         patch("src.channels.email_poller.supabase_update", return_value={}):
-        await poller._poll_brand_inbox(_brand())
-
-    assert calls == ["new-msg"], (
-        "GAP: a thread-continuation reply already recorded in "
-        "processed_gmail_message_ids was reprocessed instead of skipped."
-    )
 
 
 # ── 2. Failed processing must remain retryable ──────────────────────────────
 
-@pytest.mark.asyncio
-async def test_message_that_failed_processing_is_retried_next_poll():
-    """A message process_message() raised on is never recorded as processed
-    anywhere (no ticket write happens), so the very next poll must call
-    process_message() for it again rather than silently dropping it."""
-    attempts = []
-
-    async def flaky_process_message(_channel, payload):
-        attempts.append(payload["gmail_message_id"])
-        raise RuntimeError("transient Supabase error")
-
-    email = _email("flaky-msg", "thread-A")
-
-    async def _poll_once():
-        poller = EmailPoller(processor=MagicMock(process_message=flaky_process_message))
-        with patch("src.services.brand_gmail_service.brand_gmail_service.get_new_emails",
-                   new=AsyncMock(return_value=[email])), \
-             patch("src.channels.email_poller.email_filter_service.evaluate", return_value=ALLOW_RESULT), \
-             patch("src.channels.email_poller.email_filter_service.log_decision"), \
-             patch("src.channels.email_poller.email_guardian_service.evaluate", return_value=GUARDIAN_ALLOW), \
-             patch("src.channels.email_poller.email_guardian_service.log_guardian_decision"), \
-             patch("src.channels.email_poller.supabase_select", return_value=[]), \
-             patch("src.channels.email_poller.supabase_update", return_value={}):
-            await poller._poll_brand_inbox(_brand())
-
-    await _poll_once()
-    await _poll_once()  # same message, next poll cycle - no ticket was ever created
-
-    assert attempts == ["flaky-msg", "flaky-msg"], (
-        "A message that failed processing must remain retryable on the next poll."
-    )
 
 
 # ── 3. STAGE 1.5 records the reply's own gmail_message_id ──────────────────

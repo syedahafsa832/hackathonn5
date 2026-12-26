@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request, Form
 from fastapi.responses import PlainTextResponse, StreamingResponse, HTMLResponse
 from pydantic import BaseModel
 
+from src.services import order_verification
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 
 logger = logging.getLogger(__name__)
@@ -176,9 +177,19 @@ def _build_history_context(messages: list, agent_name: str = "Luna") -> str:
     lines = ["[CHAT HISTORY — earlier in this conversation:]"]
     for m in recent:
         role = "Customer" if m.get("direction") == "inbound" else agent_name
-        lines.append(f"{role}: {m.get('body', '')}")
+        body = str(m.get('body', ''))
+        if len(body) > 600:  # keeps prompts small; the gist is in the opening
+            body = body[:600] + "…"
+        lines.append(f"{role}: {body}")
     lines.append("[END CHAT HISTORY]")
     return "\n".join(lines)
+
+
+# Shown to the merchant's customer when the store's plan limit is reached. It
+# must not expose billing details.
+LIMIT_HANDOFF_REPLY = (
+    "Thanks for your message. I've saved it and passed it to the team, who will follow up with you."
+)
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────────
@@ -245,6 +256,29 @@ async def _generate_reply(
     if original_status in ("closed", "resolved"):
         ticket_status_update = "open"
 
+    # Identity check first: it answers without the AI and costs no quota.
+    identity = await order_verification.handle(
+        {**ticket, "id": ticket_id, "messages": stored_msgs[:-1]}, brand, message, body.customer_email)
+    if identity.get("reply"):
+        stored_msgs.append({"direction": "outbound", "body": identity["reply"],
+                            "created_at": datetime.now(timezone.utc).isoformat()})
+        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {
+            "messages": stored_msgs, "updated_at": datetime.now(timezone.utc).isoformat()})
+        return ChatResponse(reply=identity["reply"], session_id=body.session_id, suggested_actions=[])
+    if identity.get("order_number"):
+        # The message was the code itself; give the agent the question instead.
+        full_query = f"{history_ctx}\n\nCustomer: I've confirmed my email. Please help with order #{identity['order_number']}."
+
+    reservation = plan_service.reserve_ai_turn(tenant_id, ticket_id)
+    if not reservation["allowed"]:
+        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {
+            "status": "requires_human",
+            "messages": stored_msgs,
+            "escalation_reason": "Plan usage limit reached. This chat is waiting for your team.",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        return ChatResponse(reply=LIMIT_HANDOFF_REPLY, session_id=body.session_id, suggested_actions=[])
+
     # Mark the ticket as actively generating, matching message_processor.py's
     # identical pre-call write for the email channel (its only purpose:
     # making this ticket visible to the existing find_and_recover_stale_
@@ -267,6 +301,7 @@ async def _generate_reply(
             "name": body.customer_name or ticket.get("customer_name"),
             "email": body.customer_email or ticket.get("customer_email") or "",
             "channel": "chat",
+            "verified_email": identity.get("email"),
         }
 
         # Chat-mode formatting (short replies, no bullets) is driven by
@@ -323,6 +358,9 @@ async def _generate_reply(
         # it, so reply_body alone can't detect a real generation. A failed
         # AI call must never consume trial/plan quota.
         if result.get("reply_body") and result.get("ai_reply_generated"):
+            if reservation.get("unit") == "conversation" and not plan_service.luna_assisted(result):
+                plan_service.release_ai_turn(reservation)
+                reservation = None
             plan_service.record_ai_reply_event(
                 tenant_id,
                 brand_id=body.brand_id,
@@ -330,9 +368,13 @@ async def _generate_reply(
                 ticket_id=ticket_id,
                 customer_identifier=body.customer_email or ticket.get("customer_email") or body.session_id,
                 model_used=result.get("model_used"),
+                reservation=reservation,
             )
+        else:
+            plan_service.release_ai_turn(reservation)
 
     except Exception as e:
+        plan_service.release_ai_turn(reservation)
         logger.error(f"[ChatWidget] Agent error: {e}")
         reply_clean = f"Hey! Thanks for reaching out. I'll get someone from the {brand_name} team to follow up with you shortly."
         result_resolution_step = "understanding"
@@ -454,10 +496,21 @@ async def chat(request: Request, body: ChatRequest, stream: Optional[int] = None
     # in message_processor.py's Gmail/webform/WhatsApp path — see
     # plan_service.check_ai_entitlement's docstring for why this is a
     # different, stricter question than the AI-reply *quota* check below. ──
+    def _save_blocked_message() -> list:
+        msgs = ticket.get("messages") or []
+        if isinstance(msgs, str):
+            try:
+                msgs = json.loads(msgs)
+            except Exception:
+                msgs = []
+        return [*msgs, {"direction": "inbound", "body": message,
+                        "created_at": datetime.now(timezone.utc).isoformat()}]
+
     entitlement = plan_service.check_ai_entitlement(tenant_id)
     if not entitlement["allowed"]:
         supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {
             "status": "requires_human",
+            "messages": _save_blocked_message(),
             "escalation_reason": (
                 "Your free trial has ended. Upgrade to a paid plan to resume AI-powered replies."
                 if entitlement["reason"] == "trial_expired"
@@ -476,7 +529,7 @@ async def chat(request: Request, body: ChatRequest, stream: Optional[int] = None
             "We've hit today's free ticket limit on this plan — your message has been "
             "saved and our team will follow up. Upgrade anytime to remove this limit."
         )
-        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {"status": "requires_human"})
+        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {"status": "requires_human", "messages": _save_blocked_message()})
         return ChatResponse(reply=limit_reply, session_id=body.session_id, suggested_actions=[])
 
     # ── AI-reply quota (shared with the Gmail channel — same tenant-scoped
@@ -484,9 +537,9 @@ async def chat(request: Request, body: ChatRequest, stream: Optional[int] = None
     # spends an API call) ───────────────────────────────────────────────────
     ai_limit_check = plan_service.check_limit(tenant_id, "ai_replies")
     if not ai_limit_check["allowed"]:
-        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {"status": "requires_human"})
+        supabase_update("tickets", {"id": f"eq.{ticket_id}"}, {"status": "requires_human", "messages": _save_blocked_message()})
         return ChatResponse(
-            reply="✨ Luna's free trial replies have been used.\n\nThe store owner can upgrade to continue AI-powered support.",
+            reply=LIMIT_HANDOFF_REPLY,
             session_id=body.session_id,
             suggested_actions=[],
         )

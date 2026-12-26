@@ -28,6 +28,7 @@ passes untouched.
 import json
 import os
 import sys
+import pytest
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -136,48 +137,21 @@ def test_order_number_with_mismatched_email_withholds_and_asks_for_verification(
     assert result.get("needs_identity_verification") is True
 
 
-# ── 3. Mismatch -> customer provides correct email -> lookup succeeds ─────
+# ── 3. An email typed into a message is never proof of identity ───────────
 
-def test_followup_with_correct_email_recovers_order_number_and_succeeds():
+@pytest.mark.parametrize("phrasing", [
+    "customer10@example.com",
+    "The email I used was customer10@example.com",
+    "I think it was customer10@example.com",
+])
+def test_typed_email_never_unlocks_an_order(phrasing):
+    """Anyone can type the right address. Only the sender's own mailbox, or a
+    code sent to the order's address, proves it."""
     mock = AsyncMock(return_value=MATCHING_ORDER)
-    ticket = _ticket_with_pending_verification()
-    result, prompt_text = _run_query(
-        "customer10@example.com", mock, ticket_select_return=[ticket],
-    )
-    mock.assert_awaited_once_with(
-        "1013", shop_domain=None, access_token=None, customer_email="customer10@example.com",
-    )
-    assert "REAL ORDER DATA FROM SHOPIFY" in prompt_text
-    assert "CANCELLED: Yes" in prompt_text
-
-
-# ── 4. Mismatch -> customer provides ANOTHER wrong email -> still withheld ─
-
-def test_followup_with_another_wrong_email_still_withholds():
-    mock = AsyncMock(return_value={"error": "Order #1013 not found.", "order_number": "1013", "ownership_mismatch": True})
-    ticket = _ticket_with_pending_verification()
-    result, prompt_text = _run_query(
-        "I think it was wrong-guess@example.com", mock, ticket_select_return=[ticket],
-    )
-    mock.assert_awaited_once_with(
-        "1013", shop_domain=None, access_token=None, customer_email="wrong-guess@example.com",
-    )
-    assert "ORDER IDENTITY UNVERIFIED" in prompt_text
+    _, prompt_text = _run_query(phrasing, mock, ticket_select_return=[_ticket_with_pending_verification()])
+    mock.assert_not_awaited()
+    assert "REAL ORDER DATA FROM SHOPIFY" not in prompt_text
     assert "CANCELLED: Yes" not in prompt_text
-    assert result.get("needs_identity_verification") is True
-
-
-# ── 5. Follow-up doesn't repeat the order number - context is reused ──────
-
-def test_followup_natural_wording_does_not_require_repeating_order_number():
-    mock = AsyncMock(return_value=MATCHING_ORDER)
-    ticket = _ticket_with_pending_verification()
-    for phrasing in ["customer10@example.com", "The email I used was customer10@example.com", "I think it was customer10@example.com"]:
-        mock.reset_mock()
-        _run_query(phrasing, mock, ticket_select_return=[ticket])
-        mock.assert_awaited_once_with(
-            "1013", shop_domain=None, access_token=None, customer_email="customer10@example.com",
-        )
 
 
 # ── 6. No verified identity (no pending verification marker) -> no leak ───
@@ -222,27 +196,3 @@ def test_fresh_order_number_request_takes_the_original_path_unchanged():
         "1013", shop_domain=None, access_token=None, customer_email="customer10@example.com",
     )
     assert "REAL ORDER DATA FROM SHOPIFY" in prompt_text
-
-
-# ── 8. Tenant/brand isolation unchanged ─────────────────────────────────────
-
-def test_followup_lookup_uses_this_conversations_own_brand_credentials_not_the_tickets():
-    """The recovered order number comes from the ticket row, but the Shopify
-    shop/token used for the re-run lookup must still come from THIS
-    conversation's own store_id resolution - never from whatever brand_id/
-    store_id happens to be on the fetched ticket row, so a cross-tenant
-    ticket lookup can never leak another brand's Shopify credentials."""
-    mock = AsyncMock(return_value=MATCHING_ORDER)
-    # Ticket row deliberately has no store_id/brand_id fields at all -
-    # proves the lookup doesn't depend on them.
-    ticket = {"id": "ticket-1", "detected_order_id": "1013", "messages": [
-        {"direction": "outbound", "needs_email_verification": True},
-    ]}
-    _run_query("customer10@example.com", mock, ticket_select_return=[ticket], store_id="brand-1")
-    # No brand row resolves for "brand-1" in this test (tickets is the only
-    # mocked table), so shop_domain/access_token stay None either way - the
-    # call succeeding at all with no ticket-derived store_id/brand_id proves
-    # nothing from the ticket row's (absent) tenant fields was used.
-    mock.assert_awaited_once_with(
-        "1013", shop_domain=None, access_token=None, customer_email="customer10@example.com",
-    )

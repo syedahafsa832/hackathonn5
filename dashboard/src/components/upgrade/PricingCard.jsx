@@ -2,19 +2,13 @@ import { useState } from 'react';
 import PlanBadge from './PlanBadge';
 import { SHORT_DESCRIPTIONS, FEATURES, limitsSummary, fmt } from './planCopy';
 
-export default function PricingCard({ plan, isCurrent, isPopular, foundingActive, onUpgrade, onContactSales }) {
+export default function PricingCard({ plan, isCurrent, isPopular, disabled, busy, onUpgrade }) {
   const [hover, setHover] = useState(false);
-  const isScale = plan.id === 'enterprise';
   const features = FEATURES[plan.id] ? FEATURES[plan.id](plan) : [];
-  // "Founding price" is a plain limited-spots label, not a struck-through
-  // discount — Scale never carries it (no founding price for that plan).
-  const showFounding = foundingActive && (plan.id === 'starter' || plan.id === 'growth');
 
   const cta = isCurrent
     ? { label: 'Current Plan', disabled: true }
-    : isScale
-      ? { label: 'Contact Sales', action: onContactSales }
-      : { label: 'Upgrade', action: () => onUpgrade(plan) };
+    : { label: busy ? 'Opening checkout…' : 'Subscribe', disabled, action: onUpgrade };
 
   const accentBorder = isCurrent ? 'var(--success)' : isPopular ? 'var(--cyan-500)' : 'var(--border-default)';
 
@@ -38,7 +32,7 @@ export default function PricingCard({ plan, isCurrent, isPopular, foundingActive
       }}
     >
       <div style={{ position: 'absolute', top: '-11px', left: '24px', display: 'flex', gap: '6px' }}>
-        {isPopular && <PlanBadge tone="cyan">Most popular</PlanBadge>}
+        {isPopular && <PlanBadge tone="warning">Holiday offer</PlanBadge>}
         {isCurrent && <PlanBadge tone="success">Current plan</PlanBadge>}
       </div>
 
@@ -48,16 +42,6 @@ export default function PricingCard({ plan, isCurrent, isPopular, foundingActive
       <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px', minHeight: '18px' }}>
         {SHORT_DESCRIPTIONS[plan.id]}
       </div>
-
-      {showFounding && (
-        <div style={{
-          alignSelf: 'flex-start', marginTop: '14px', fontSize: '11px', fontWeight: '700',
-          color: 'var(--cyan-700, #0E7490)', background: 'var(--cyan-50, #ECFEFF)',
-          border: '1px solid var(--cyan-200, #A5F3FC)', borderRadius: '999px', padding: '3px 10px',
-        }}>
-          {plan.id === 'starter' ? 'Founding price, limited founding spots' : 'Founding price'}
-        </div>
-      )}
 
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', margin: '18px 0 4px' }}>
         {plan.price_monthly == null ? (
@@ -69,7 +53,7 @@ export default function PricingCard({ plan, isCurrent, isPopular, foundingActive
             </span>
             {plan.price_monthly !== 0 && (
               <span style={{ fontSize: '13px', color: 'var(--text-tertiary)' }}>
-                {isScale ? '/month+' : '/month'}
+                /month
               </span>
             )}
           </>

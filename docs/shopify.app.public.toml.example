@@ -1,0 +1,20 @@
+# Starting point for the future PUBLIC app. Copy to shopify.app.toml only after
+# creating that app. Do not point it at the existing custom app.
+client_id = ""                      # from the new public app
+name = "tResolv"
+application_url = "https://app.tresolv.online"
+embedded = false
+
+[access_scopes]
+scopes = "read_products,read_inventory,read_content,read_legal_policies,read_orders,write_orders,write_draft_orders"
+
+[auth]
+redirect_urls = ["https://backend.tresolv.online/shopify/oauth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled", "app_subscriptions/update"]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://backend.tresolv.online/api/webhooks/shopify/compliance"

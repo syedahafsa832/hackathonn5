@@ -236,6 +236,7 @@ export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onC
                 <li>Choose <strong>Add a forwarding address</strong>, paste the exact tResolv address above, then click <strong>Next → Proceed → OK</strong>.</li>
                 <li>Keep this tResolv page open. Google sends its confirmation to tResolv's private address, not to your normal inbox. We'll check for it automatically.</li>
                 <li>When a code or link appears below, use it to finish Google's confirmation. Then return to Gmail, select the tResolv address in the forwarding dropdown, choose <strong>Keep Gmail's copy in the Inbox</strong>, and save.</li>
+                <li>Does this inbox also get personal or other mail? Keep <strong>Disable forwarding</strong> selected instead, then in Gmail open <strong>Filters and Blocked Addresses → Create a new filter</strong>, enter your support address in <strong>To</strong>, and choose <strong>Forward it to</strong> your tResolv address. Only matching messages reach tResolv.</li>
                 <li>Come back here to connect Gmail for sending replies and activate forwarding.</li>
               </ol>
 

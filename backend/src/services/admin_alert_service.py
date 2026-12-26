@@ -369,3 +369,20 @@ def notify_upgrade_request(
         )
     except Exception:
         logger.error("[AdminAlert] Upgrade-request notification failed; details omitted.")
+
+
+def notify_privacy_request(*, topic: str, shop: str, webhook_id: str) -> None:
+    """A Shopify privacy request needs a person within 30 days. The email
+    carries no customer data: the details stay in shopify_privacy_requests."""
+    try:
+        send_admin_notification(
+            ADMIN_ALERT_EMAIL,
+            f"ACTION NEEDED: Shopify privacy request ({topic}) from {shop}",
+            "\n".join([
+                f"Topic: {topic}", f"Store: {shop}", f"Request ID: {webhook_id}",
+                f"Received: {datetime.now(timezone.utc).isoformat()}", "",
+                "Complete it within 30 days. The full request is in the shopify_privacy_requests table.",
+            ]),
+        )
+    except Exception:
+        logger.error("[AdminAlert] Privacy-request notification failed; details omitted.")

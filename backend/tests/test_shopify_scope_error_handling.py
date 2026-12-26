@@ -131,8 +131,11 @@ def _fake_backend(action):
         row = state["row"]
         if match.get("id") != f"eq.{row['id']}":
             return []
-        if "status" in match and match["status"] != f"eq.{row['status']}":
-            return []
+        wanted = match.get("status")
+        if wanted:  # PostgREST eq.x or in.(x,y)
+            allowed = wanted[4:-1].split(",") if wanted.startswith("in.(") else [wanted[3:]]
+            if row["status"] not in allowed:
+                return []
         row.update(data)
         return [dict(row)]
 

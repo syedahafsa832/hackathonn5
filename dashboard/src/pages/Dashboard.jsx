@@ -16,6 +16,12 @@ function formatTime(iso) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (localStorage.getItem('after_auth') !== '/upgrade') return;
+    localStorage.removeItem('after_auth');
+    navigate('/upgrade');
+  }, [navigate]);
   const { data: stats, isLoading: statsLoading, isError: statsError, refetch: refetchStats } = useStats();
   const { data: conversations, isLoading: convsLoading, refetch: refetchConvs } = useConversations('active');
   const { notify, requestPermission, hasBeenAsked, isSupported } = useNotifications();
@@ -91,7 +97,7 @@ export default function Dashboard() {
           .then(r => setKnowledgeImported((r.data?.sources || []).some(s => s.status === 'completed')))
           .catch(() => {});
         client.get('/api/ai-mode', { params: { store_id: brand.id } })
-          .then(r => setIsLive(r.data?.mode === 'autopilot'))
+          .then(r => setIsLive(['supervised', 'autopilot', 'active'].includes(r.data?.mode)))
           .catch(() => setIsLive(false));
       }
     }).catch(() => {

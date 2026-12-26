@@ -6,6 +6,7 @@ import asyncio
 from typing import Dict, Any, List, Optional
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update
 from src.config import SHOPIFY_API_VERSION
+from src.services import shopify_graphql
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +94,9 @@ class V3Tools:
         (e.g. an unverified chat-widget visitor) always fails the check since it
         can never match a real order email."""
         try:
-            shop = shop_domain or self.shop_name
-            token = access_token or self.shopify_token
+            # Only the caller's own store. Falling back to a server-wide token
+            # would let one merchant read another store's orders.
+            shop, token = shop_domain, access_token
 
             logger.info("[Tools] Fetching order from Shopify; order, store, and credential identifiers omitted.")
 
@@ -107,41 +109,15 @@ class V3Tools:
             if ".myshopify.com" not in shop:
                 shop = f"{shop}.myshopify.com"
 
-            headers = {
-                "X-Shopify-Access-Token": token,
-                "Content-Type": "application/json"
-            }
-
-            # Try name=#1002 first, then name=1002 (without #)
-            shopify_orders = []
-            for name_param in [f"%23{order_id}", order_id]:
-                url = f"https://{shop}/admin/api/{self.api_version}/orders.json?name={name_param}&status=any&limit=1"
-                logger.info("[Tools] Querying Shopify order endpoint; URL and order identifiers omitted.")
-                resp = requests.get(url, headers=headers)
-                response_status = resp.status_code
-                logger.info(f"[Tools] Shopify response; status_code={response_status}")
-                if resp.status_code == 200:
-                    shopify_orders = resp.json().get("orders", [])
-                    if shopify_orders:
-                        break
-
+            logger.info("[Tools] Querying Shopify orders; identifiers omitted.")
+            shopify_orders = shopify_graphql.call(
+                shop, token, "GET", "orders.json", {"name": order_id, "limit": 1})["orders"]
             if not shopify_orders:
-                # Scan recent 250 orders by integer order_number field (handles custom name prefixes)
+                # Stores with custom order-name prefixes: match the numeric part instead.
                 logger.info("[Tools] Primary order lookup returned no match; scanning order_number field.")
                 try:
-                    fallback_url = f"https://{shop}/admin/api/{self.api_version}/orders.json?status=any&limit=250&order=created_at+desc"
-                    fb_resp = requests.get(fallback_url, headers=headers, timeout=15)
-                    if fb_resp.status_code == 200:
-                        all_candidates = fb_resp.json().get("orders", [])
-                        logger.info(f"[Tools] Order scan returned {len(all_candidates)} candidates; sample identifiers omitted.")
-                        for candidate in all_candidates:
-                            if str(candidate.get("order_number")) == str(order_id):
-                                shopify_orders = [candidate]
-                                logger.info("[Tools] Order matched via order_number scan; identifier omitted.")
-                                break
-                    else:
-                        fallback_status = fb_resp.status_code
-                        logger.warning(f"[Tools] Fallback order scan failed; status_code={fallback_status}; response body omitted.")
+                    recent = shopify_graphql.call(shop, token, "GET", "orders.json", {"limit": 250})["orders"]
+                    shopify_orders = [o for o in recent if str(o.get("order_number")) == str(order_id)][:1]
                 except Exception as error:
                     logger.warning(f"[Tools] Fallback order scan failed; error_type={type(error).__name__}")
 

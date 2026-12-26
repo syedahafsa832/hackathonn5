@@ -843,7 +843,7 @@ def test_refund_intent_against_genuinely_unfulfilled_order_stages_disclosed_canc
     assert "CANCEL QUEUED" in text
     assert "cancel" in text.lower()
     assert "refund" in text.lower()
-    assert "cancel it and your refund will appear" in text.lower()
+    assert "nothing is cancelled or refunded until then" in text.lower()
 
     # 5. Never claims a standalone refund action was staged.
     assert "your refund request has been submitted" not in text.lower()
@@ -895,7 +895,7 @@ def test_unfulfilled_eligible_cancellation_preserves_business_rule_and_wording()
     assert resolution.resolution_type == "cancellation_eligible"
     assert "cancel + auto-refund is appropriate" in resolution.reasoning
     assert "CANCEL QUEUED" in resolution.customer_facing_note
-    assert "cancel it and your refund will appear" in resolution.customer_facing_note.lower()
+    assert "nothing is cancelled or refunded until then" in resolution.customer_facing_note.lower()
 
     # Also verify the window-verified variant preserves the real numbers.
     resolution2 = CancellationSpecialist.resolve_unfulfilled_eligible(

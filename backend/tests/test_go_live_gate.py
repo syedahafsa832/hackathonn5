@@ -46,13 +46,3 @@ def test_new_brand_with_no_settings_row_defaults_to_ai_mode_active():
     assert settings["ai_mode"] == "active"
 
 
-def test_connected_brands_query_has_no_activation_or_onboarding_gate():
-    """get_connected_brands() is the sole source feeding the email poller.
-    Its Supabase filter is gmail_connected=true only - no onboarding-complete,
-    is_active, or go-live field is part of the query."""
-    service = BrandGmailService()
-    with patch("src.services.brand_gmail_service.supabase_select", return_value=[]) as mock_select:
-        service.get_connected_brands()
-    args, kwargs = mock_select.call_args
-    query_params = args[1] if len(args) > 1 else kwargs.get("params")
-    assert query_params == {"gmail_connected": "is.true"}

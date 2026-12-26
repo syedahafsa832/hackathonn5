@@ -26,6 +26,7 @@ that gets logged.
 import os
 import html
 import logging
+from typing import Optional
 import requests
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,15 @@ def send_admin_notification(to_email: str, subject: str, text_body: str) -> bool
     return _send(to_email, subject, html_body, text_body)
 
 
+def send_order_verification_code(to_email: str, code: str, store_name: str) -> bool:
+    """One-time code proving a chat visitor owns the email on an order."""
+    text = (f"Your verification code for {store_name} is {code}\n\n"
+            "Type it into the chat window to see your order. It expires in 10 minutes.\n"
+            "If you didn't ask for this, you can ignore this email.")
+    html_body = f"<p style=\"font-family:sans-serif;white-space:pre-wrap\">{html.escape(text)}</p>"
+    return _send(to_email, f"{code} is your verification code", html_body, text)
+
+
 def send_generic_auth_email(to_email: str, subject: str, action_label: str, action_url: str) -> bool:
     """
     Fallback for non-recovery Supabase auth email types (signup confirmation,
@@ -184,4 +194,20 @@ def send_generic_auth_email(to_email: str, subject: str, action_label: str, acti
         footnote="If you didn't expect this email, you can safely ignore it.",
     )
     text = f"{subject}\n\n{action_label}: {action_url}\n\nIf you didn't expect this email, you can safely ignore it."
+    return _send(to_email, subject, html, text)
+
+
+def send_usage_notice(to_email: str, threshold: int, used: int, limit: int, unit: str, renews: Optional[str] = None) -> bool:
+    """80% / 100% plan usage notice. No upsell is applied automatically."""
+    noun = "AI-assisted conversations" if unit == "conversation" else "free trial AI replies"
+    subject = (f"Luna has reached your {noun} limit" if threshold >= 100
+               else f"You've used {threshold}% of your {noun}")
+    lines = [f"You've used {min(used, limit)} of {limit} {noun}."]
+    if threshold >= 100:
+        lines.append("Incoming messages are still saved, and new cases now go to your team.")
+    if renews:
+        lines.append(f"Your allowance renews on {renews}.")
+    lines.append("We never charge for extra usage or change your plan automatically.")
+    text = "\n\n".join(lines)
+    html = "".join(f"<p>{line}</p>" for line in lines)
     return _send(to_email, subject, html, text)

@@ -10,6 +10,9 @@ import time
 import asyncio
 import logging
 import requests
+from types import SimpleNamespace
+
+from src.services import shopify_graphql
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone
 from enum import Enum
@@ -20,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from src.lib.supabase_client import supabase_select, supabase_update
 from src.config import SHOPIFY_API_VERSION
+from src.lib.shop_domain import normalize_shop_domain
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +118,7 @@ def decrypt_token(value: str) -> str:
             return AESGCM(_get_aes256_key()).decrypt(nonce, ciphertext, None).decode()
         except Exception as e:
             logger.error(f"Shopify token decryption failed; error_type={type(e).__name__}")
-            return value
+            return ""  # never send ciphertext to Shopify; the store must be reconnected
     try:
         f = Fernet(_get_fernet_key())
         return f.decrypt(value.encode()).decode()
@@ -148,16 +152,8 @@ class ShopifyClient:
         self._rate_limit_reset = 0
 
     def _normalize_domain(self, domain: str) -> str:
-        """Normalize shop domain to 'shop.myshopify.com' format."""
-        domain = domain.strip().lower()
-        # Remove protocol
-        domain = re.sub(r'^https?://', '', domain)
-        # Remove trailing slash
-        domain = domain.rstrip('/')
-        # Add .myshopify.com if not present
-        if not domain.endswith('.myshopify.com'):
-            domain = f"{domain}.myshopify.com"
-        return domain
+        """Strict: only <store>.myshopify.com may ever receive a token."""
+        return normalize_shop_domain(domain)
 
     def _handle_response(self, resp: requests.Response, context: str = "") -> Dict[str, Any]:
         """
@@ -306,24 +302,23 @@ class ShopifyClient:
         retry_count: int = 0
     ) -> Dict[str, Any]:
         """Make authenticated request to Shopify with retry logic."""
-        url = f"{self.base_url}/{endpoint}"
         max_retries = 3
 
         logger.info(f"[Shopify] API request started; method={method}")
 
         try:
-            if method == "GET":
-                resp = requests.get(url, headers=self.headers, params=params, timeout=30)
-            elif method == "POST":
-                resp = requests.post(url, headers=self.headers, json=data, timeout=30)
-            elif method == "PUT":
-                resp = requests.put(url, headers=self.headers, json=data, timeout=30)
-            elif method == "DELETE":
-                resp = requests.delete(url, headers=self.headers, timeout=30)
-            else:
-                raise ShopifyError(f"Unsupported HTTP method: {method}")
-
-            return self._handle_response(resp, endpoint)
+            try:
+                if endpoint == "graphql.json":
+                    body = data or {}
+                    return {"success": True, "data": {"data": shopify_graphql.execute(
+                        self.shop_domain, self.access_token, body.get("query", ""), body.get("variables"))}}
+                return {"success": True, "data": shopify_graphql.call(
+                    self.shop_domain, self.access_token, method, endpoint, params, data)}
+            except shopify_graphql.ShopifyAPIError as error:
+                # One place turns a failed call into the merchant-facing wording.
+                return self._handle_response(SimpleNamespace(
+                    headers={}, status_code=error.status, text=str(error),
+                    json=lambda: {"errors": str(error)}), endpoint)
 
         except ShopifyError as e:
             # Retry on rate limit
@@ -1220,11 +1215,10 @@ class ShopifyService:
             brands = await asyncio.to_thread(supabase_select, "brands", {"tenant_id": f"eq.{tenant_id}"})
         brand = next((b for b in brands if b.get("shopify_connected")), None)
         if brand:
-            shop_name = brand.get("shopify_shop_name") or brand.get("shopify_domain", "")
-            raw_token = brand.get("shopify_access_token", "")
-            access_token = decrypt_token(raw_token) if raw_token else ""
-            if shop_name and access_token:
-                domain = f"{shop_name}.myshopify.com" if not shop_name.endswith(".myshopify.com") else shop_name
+            domain = brand.get("shopify_domain") or brand.get("shopify_shop_name") or ""
+            from src.services.shopify_tokens import access_token_for
+            access_token = await asyncio.to_thread(access_token_for, brand)
+            if domain and access_token:
                 return ShopifyClient(
                     domain,
                     access_token,
@@ -1297,7 +1291,8 @@ async def fetch_shopify_order(brand: dict, order_identifier: str) -> Optional[Di
         if cached and cached[0] > now:
             return cached[1]
 
-        token = decrypt_token(raw_token) if raw_token else raw_token
+        from src.services.shopify_tokens import access_token_for
+        token = await asyncio.to_thread(access_token_for, brand)
         client = ShopifyClient(domain, token)
 
         order_num = str(order_identifier).replace('#', '').replace('ORD-', '').strip()

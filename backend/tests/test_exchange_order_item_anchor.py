@@ -130,7 +130,7 @@ def _run_query(message: str, order_status_return=None, inv_return=None):
          patch("src.agent.customer_success_agent.v3_tools.get_inventory_status", new=AsyncMock(return_value=inv_return)) as mock_inv:
         result = run(customer_success_agent.process_customer_query(
             query=message,
-            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat"},
+            customer_info={"name": "Jane", "email": "jane@example.com", "channel": "chat", "verified_email": "jane@example.com"},
             tenant_id="tenant-1",
             store_id=None,
             ticket_id="ticket-1",

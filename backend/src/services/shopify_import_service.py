@@ -20,8 +20,9 @@ import requests
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from src.services import shopify_graphql
 from src.lib.supabase_client import supabase_select, supabase_delete
-from src.services.shopify_service import ShopifyClient, decrypt_token, ShopifyError
+from src.services.shopify_service import ShopifyClient, ShopifyError
 from src.services.brand_knowledge_service import brand_knowledge_service
 from src.services.supabase_service import supabase_service
 
@@ -62,7 +63,8 @@ def _get_client_for_brand(brand: Dict[str, Any]) -> Optional[ShopifyClient]:
     if not domain or not encrypted_token:
         return None
     try:
-        token = decrypt_token(encrypted_token)
+        from src.services.shopify_tokens import access_token_for
+        token = access_token_for(brand)
     except Exception as e:
         logger.error(f"[ShopifyImport] Token decrypt failed for brand {brand.get('id')}: {e}")
         return None
@@ -181,28 +183,17 @@ async def _import_store_info(client: ShopifyClient, brand_id: str) -> Dict[str, 
 
 async def _import_products(client: ShopifyClient, brand_id: str) -> Dict[str, Any]:
     products: List[Dict[str, Any]] = []
-    url = f"{client.base_url}/products.json"
-    params = {"limit": 250}
     try:
-        while url and len(products) < MAX_PRODUCTS:
-            resp = await asyncio.to_thread(
-                requests.get, url, headers=client.headers, params=params, timeout=30
-            )
-            if resp.status_code != 200:
-                logger.warning(f"[ShopifyImport] products.json returned {resp.status_code} for brand {brand_id}: {resp.text[:300]}")
-                if resp.status_code == 403 and _is_scope_error(resp.text):
-                    return {"found": False, "count": 0, "scope_error": "read_products"}
-                break
-            data = resp.json()
-            products.extend(data.get("products", []))
-            link_header = resp.headers.get("Link")
-            url = None
-            params = {}
-            if link_header and 'rel="next"' in link_header:
-                for part in link_header.split(","):
-                    if 'rel="next"' in part:
-                        url = part.split(";")[0].strip("< >")
-                        break
+        result = await asyncio.to_thread(
+            shopify_graphql.call, client.shop_domain, client.access_token,
+            "GET", "products.json", {"limit": MAX_PRODUCTS},
+        )
+        products = result["products"]
+    except shopify_graphql.ShopifyAPIError as e:
+        logger.warning(f"[ShopifyImport] Product fetch returned {e.status} for brand {brand_id}: {e}")
+        if e.scope:
+            return {"found": False, "count": 0, "scope_error": "read_products"}
+        return {"found": False, "count": 0}
     except Exception as e:
         logger.error(f"[ShopifyImport] Product fetch failed for brand {brand_id}: {e}")
         return {"found": False, "count": 0, "error": str(e)}
@@ -292,7 +283,7 @@ async def _import_policies(client: ShopifyClient, brand_id: str) -> Dict[str, An
     except ShopifyError as e:
         logger.warning(f"[ShopifyImport] policies.json fetch failed for brand {brand_id}: {e.message}")
         if _is_scope_error(e.message):
-            results["scope_error"] = "read_content"
+            results["scope_error"] = "read_legal_policies"
         return results
     except Exception as e:
         logger.warning(f"[ShopifyImport] policies.json fetch failed for brand {brand_id}: {e}")

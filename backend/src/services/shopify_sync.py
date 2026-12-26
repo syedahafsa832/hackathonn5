@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from openai import OpenAI
 from src.lib.supabase_client import supabase_select, supabase_insert, supabase_update, supabase_set_setting, supabase_get_setting
 from src.config import SHOPIFY_API_VERSION
+from src.services import shopify_graphql
+from src.services.shopify_tokens import access_token_for
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +16,8 @@ class ShopifySyncService:
     """Service to ingest and normalize Shopify data into Supabase with V3 schema."""
 
     def __init__(self):
-        self.shop_name = os.getenv("SHOPIFY_SHOP_NAME")
-        self.access_token = os.getenv("SHOPIFY_ACCESS_TOKEN")
+        self.shop_name = None
+        self.access_token = None
         self.api_version = SHOPIFY_API_VERSION
         self.base_url = f"https://{self.shop_name}.myshopify.com/admin/api/{self.api_version}"
         self.headers = {
@@ -30,79 +32,51 @@ class ShopifySyncService:
         )
         self.embedding_model = os.getenv("EMBEDDING_MODEL", "mistral-embed")
 
+    def _store_credentials(self, store_id: str):
+        """This brand's own store and current token, or (None, None)."""
+        rows = supabase_select("brands", {"id": f"eq.{store_id}"}) or []
+        if not rows or not rows[0].get("shopify_domain"):
+            return None, None
+        return rows[0]["shopify_domain"], access_token_for(rows[0])
+
     async def sync_all_products(self, store_id: str = "00000000-0000-0000-0000-000000000000"):
         """Pull all products from Shopify and sync to Supabase with embeddings."""
-        if not self.shop_name or not self.access_token:
+        shop, token = self._store_credentials(store_id)
+        if not shop or not token:
             logger.error("Shopify credentials missing. Sync aborted.")
             return
 
         logger.info("[ShopifySync] Starting product sync.")
-        url = f"{self.base_url}/products.json"
-        params = {"limit": 50}
-        
-        while url:
-            resp = requests.get(url, headers=self.headers, params=params)
-            response_status = resp.status_code
-            if response_status != 200:
-                logger.error(f"Failed to fetch Shopify products; status_code={response_status}; response body omitted.")
-                break
-            
-            data = resp.json()
-            products = data.get("products", [])
-            for p in products:
-                await self.sync_single_product(p, store_id)
-                # Respect rate limits (Shopify is 2 requests per second for standard)
-                await asyncio.sleep(0.5)
-            
-            # Handle pagination via Link header
-            link_header = resp.headers.get("Link")
-            if link_header and 'rel="next"' in link_header:
-                parts = link_header.split(",")
-                for part in parts:
-                    if 'rel="next"' in part:
-                        url = part.split(";")[0].strip("< >")
-                        params = {} 
-                        break
-            else:
-                url = None
-        
+        try:
+            rows = shopify_graphql.call(shop, token, "GET", "products.json",
+                                        {"limit": 10000})["products"]
+        except Exception as error:
+            logger.error(f"Failed to fetch Shopify products; error_type={type(error).__name__}")
+            return
+        for p in rows:
+            await self.sync_single_product(p, store_id)
+            await asyncio.sleep(0.5)
+
         logger.info("Shopify product sync completed.")
 
     async def sync_all_orders(self, store_id: str = "00000000-0000-0000-0000-000000000000"):
         """Pull recent orders from Shopify and sync their tracking info."""
-        if not self.shop_name or not self.access_token:
+        shop, token = self._store_credentials(store_id)
+        if not shop or not token:
             logger.error("Shopify credentials missing. Order sync aborted.")
             return
 
         logger.info("[ShopifySync] Starting order sync.")
-        url = f"{self.base_url}/orders.json"
-        params = {"limit": 50, "status": "any"}
-        
-        while url:
-            resp = requests.get(url, headers=self.headers, params=params)
-            response_status = resp.status_code
-            if response_status != 200:
-                logger.error(f"Failed to fetch Shopify orders; status_code={response_status}; response body omitted.")
-                break
-            
-            data = resp.json()
-            orders = data.get("orders", [])
-            for o in orders:
-                await self.sync_single_order(o, store_id)
-                await asyncio.sleep(0.1)
-            
-            # Pagination
-            link_header = resp.headers.get("Link")
-            if link_header and 'rel="next"' in link_header:
-                parts = link_header.split(",")
-                for part in parts:
-                    if 'rel="next"' in part:
-                        url = part.split(";")[0].strip("< >")
-                        params = {} 
-                        break
-            else:
-                url = None
-        
+        try:
+            rows = shopify_graphql.call(shop, token, "GET", "orders.json",
+                                        {"limit": 10000, "status": "any"})["orders"]
+        except Exception as error:
+            logger.error(f"Failed to fetch Shopify orders; error_type={type(error).__name__}")
+            return
+        for o in rows:
+            await self.sync_single_order(o, store_id)
+            await asyncio.sleep(0.1)
+
         logger.info("Shopify order sync completed.")
 
     async def sync_single_order(self, shopify_order: Dict[str, Any], store_id: str):

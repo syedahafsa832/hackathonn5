@@ -21,36 +21,28 @@ Design notes:
 - Fails open on any DB error, consistent with the rest of the codebase's
   guardrails (email filters, auth checks, etc.) — a billing/limits bug must
   never be the reason a real customer is dropped.
-- `subscriptions` table (migration 023) is Stripe-integration scaffolding
-  only; this module does not read/write it yet.
+- Paid AI usage is counted per conversation and reserved atomically in the
+  database (migration 068, reserve_ai_turn / commit_ai_turn).
+- Paddle subscription state lives on `tenants` and is written only by
+  billing_service.py from verified Paddle data. This module only reads it.
 """
 import os
+import math
 import logging
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any
 
-from src.lib.supabase_client import supabase_select, supabase_update, supabase_insert
+from src.lib.supabase_client import supabase_select, supabase_update, supabase_insert, supabase_rpc
 
 logger = logging.getLogger(__name__)
 
 TRIAL_DAYS = 14
 
-# Plans that require manual (bank-transfer) payment and therefore expire —
-# unlike free/trial/founding_free, which never need a renewal check.
-PAID_PLANS = {"starter", "growth", "enterprise"}
+# Paid plans expire: on the Paddle paid_until date, or 30 days after a manual
+# activation. free/trial/founding_free never need a renewal check.
+PAID_PLANS = {"holiday", "starter", "growth", "enterprise"}
 PAID_PLAN_DURATION_DAYS = 30
-
-# Landing page: "Founding Launch Pricing... Locked in for our first 20
-# brands." Separate from FOUNDING_COHORT_CAP in auth_service.py, which caps
-# free signups onto the legacy founding_free plan — this cap is about the
-# "Founding price" badge shown on Starter/Growth, tracked via
-# tenants.founding_pricing_claimed_at (set once, kept forever, even if the
-# plan later lapses — a claimed slot stays claimed). Scale has no founding
-# price, so it never sets this. There is no separate non-founding price
-# tier — price_monthly below is the one real price either way; the badge
-# is a limited-spots marketing label, not a "was $X now $Y" discount.
-FOUNDING_PAID_CAP = 20
-
 
 def _parse_dt(v) -> Optional[datetime]:
     if not v:
@@ -125,27 +117,33 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "price_monthly": 0,
         "label": "Free",
     },
-    "starter": {
-        # Landing page: "100 conversations per month" — a real monthly cap,
-        # not daily. tickets_per_month (not tickets_per_day) is what tells
-        # check_limit()/record_usage() to use the monthly counter instead of
-        # the daily one; see usage_month/usage_tickets_this_month (migration
-        # 034). ai_replies_per_day is uncapped so it can never become a
-        # surprise second bottleneck undercutting the advertised number —
-        # the monthly conversation cap is the only real constraint.
-        "tickets_per_month": 100,
+    # Holiday offer: $9/month. Enrollment window is controlled by
+    # billing_service (HOLIDAY_OFFER_*); existing subscribers keep this plan
+    # and their Paddle price for as long as they stay subscribed.
+    "holiday": {
+        "conversations_per_month": 50,
         "ai_replies_per_day": None,
         "emails_per_day": 2000,
         "shopify_actions_per_day": 200,
         "brands": 1,
         "users": 1,
         "gmail_accounts": 1,
-        "price_monthly": 49,
+        "price_monthly": 9,
+        "label": "Holiday",
+    },
+    "starter": {
+        "conversations_per_month": 100,
+        "ai_replies_per_day": None,
+        "emails_per_day": 2000,
+        "shopify_actions_per_day": 200,
+        "brands": 1,
+        "users": 1,
+        "gmail_accounts": 1,
+        "price_monthly": 19,
         "label": "Starter",
     },
     "growth": {
-        # Landing page: "250 conversations per month".
-        "tickets_per_month": 250,
+        "conversations_per_month": 300,
         "ai_replies_per_day": None,
         "emails_per_day": 20000,
         "shopify_actions_per_day": 2000,
@@ -158,7 +156,7 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": 1,
         "gmail_accounts": 3,
-        "price_monthly": 99,
+        "price_monthly": 39,
         "label": "Growth",
     },
     "enterprise": {
@@ -172,14 +170,8 @@ PLAN_LIMITS: Dict[str, Dict[str, Optional[int]]] = {
         "brands": 1,
         "users": None,
         "gmail_accounts": None,
-        # $249/month is the anchor/starting price shown on the pricing page
-        # ("$249/month+") for this higher/custom-volume plan — actual usage
-        # limits stay uncapped/custom above (None), never a fixed invented
-        # number. Internal plan id kept as "enterprise" (DB rows,
-        # PAID_PLANS, etc. all reference this string) — only the
-        # customer-facing label changed to match the landing page's rename
-        # to "Scale". No founding price for this plan (see FOUNDING_PAID_CAP).
-        "price_monthly": 249,
+        # Custom requirements: quoted per merchant, no list price.
+        "price_monthly": None,
         "label": "Scale",
     },
     # Legacy plan predating this system (migration 021) — kept so existing
@@ -212,8 +204,12 @@ def get_trial_dates(tenant: dict) -> tuple[Optional[datetime], Optional[datetime
 
 
 def get_paid_plan_expiry(tenant: dict) -> Optional[datetime]:
-    """When this tenant's current paid-plan activation expires, or None if
-    plan_activated_at was never set (e.g. legacy rows from before this)."""
+    """When this tenant's current paid access ends. Paddle subscriptions use
+    the server-verified paid_until; manual activations last 30 days. None
+    means no expiry is known (e.g. legacy rows from before this)."""
+    if tenant.get("billing_provider") in ("paddle", "shopify"):
+        # A Paddle tenant with no paid_until has no access, never open-ended.
+        return _parse_dt(tenant.get("paid_until")) or datetime.min.replace(tzinfo=timezone.utc)
     activated_at = _parse_dt(tenant.get("plan_activated_at"))
     if not activated_at:
         return None
@@ -249,7 +245,7 @@ def _resolve_plan(tenant: dict) -> str:
         if expires_at and datetime.now(timezone.utc) >= expires_at:
             try:
                 supabase_update("tenants", {"id": f"eq.{tenant['id']}"}, {"plan": DEFAULT_PLAN})
-                logger.info(f"[Plan] Tenant {tenant['id']} paid plan '{plan}' expired 30 days after activation — reverted to {DEFAULT_PLAN}")
+                logger.info(f"[Plan] Tenant {tenant['id']} paid plan '{plan}' expired — reverted to {DEFAULT_PLAN}")
             except Exception as e:
                 logger.warning(f"[Plan] Failed to revert expired paid plan for {tenant.get('id')}: {e}")
             return DEFAULT_PLAN
@@ -290,46 +286,45 @@ def _next_reset_at() -> str:
     return tomorrow.isoformat()
 
 
-def _reset_monthly_tickets_if_new_month(tenant: dict) -> int:
-    """Returns this tenant's tickets-this-month count, zeroed (and
-    persisted) if the stored usage_month isn't the current calendar month.
-    Mirrors _reset_usage_if_new_day, but for plans whose PLAN_LIMITS entry
-    defines tickets_per_month instead of tickets_per_day (currently just
-    starter's 500-conversations-per-month cap)."""
-    current_month = datetime.now(timezone.utc).strftime("%Y-%m")
-    if tenant.get("usage_month") == current_month:
-        return tenant.get("usage_tickets_this_month") or 0
-    try:
-        supabase_update("tenants", {"id": f"eq.{tenant['id']}"}, {
-            "usage_month": current_month,
-            "usage_tickets_this_month": 0,
-        })
-    except Exception as e:
-        logger.warning(f"[Plan] Failed to reset monthly ticket usage for {tenant.get('id')}: {e}")
-    return 0
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
 
 
-def _next_month_reset_at() -> str:
+def get_billing_period(tenant: dict, plan: str) -> tuple[datetime, datetime]:
+    """The period usage is counted in, following the customer's own billing
+    cycle: Paddle's current period, else 30-day cycles from manual activation,
+    else the trial window, else the calendar month."""
     now = datetime.now(timezone.utc)
-    first_of_next_month = (now.replace(day=1) + timedelta(days=32)).replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0
-    )
-    return first_of_next_month.isoformat()
+    if plan in PAID_PLANS and tenant.get("billing_provider") in ("paddle", "shopify"):
+        start = _parse_dt(tenant.get("billing_period_start"))
+        end = _parse_dt(tenant.get("billing_period_end"))
+        if start and end:
+            return start, end
+    activated = _parse_dt(tenant.get("plan_activated_at"))
+    if plan in PAID_PLANS and activated:
+        return activated, activated + timedelta(days=PAID_PLAN_DURATION_DAYS)
+    if plan == "trial":
+        start, end = get_trial_dates(tenant)
+        if start and end:
+            return start, end
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = (start + timedelta(days=32)).replace(day=1)
+    return start, end
 
 
-def get_founding_slots_remaining() -> int:
-    """How many of the first FOUNDING_PAID_CAP founding-priced Starter/Growth
-    slots are still unclaimed. Used by the pricing page to decide whether to
-    show the founding (struck-through) price or the regular price."""
-    try:
-        claimed = supabase_select("tenants", {
-            "founding_pricing_claimed_at": "not.is.null",
-            "select": "id",
+def _count_conversations(tenant_id: str, period_start: datetime) -> int:
+    """Conversations Luna successfully assisted in the period."""
+    rows: list = []
+    while True:  # the database returns at most 1000 rows per request
+        page = supabase_select("ai_usage_turns", {
+            "tenant_id": f"eq.{tenant_id}", "unit": "eq.conversation", "status": "eq.success",
+            "period_start": f"eq.{_iso(period_start)}", "select": "group_id",
+            "order": "id", "limit": "1000", "offset": str(len(rows)),
         }) or []
-        return max(0, FOUNDING_PAID_CAP - len(claimed))
-    except Exception as e:
-        logger.warning(f"[Plan] get_founding_slots_remaining failed: {e} — assuming slots remain")
-        return FOUNDING_PAID_CAP
+        rows += page
+        if len(page) < 1000:
+            break
+    return len({r.get("group_id") for r in rows if r.get("group_id")})
 
 
 def _count_resource(tenant_id: str, resource: str) -> int:
@@ -389,23 +384,18 @@ def check_limit(tenant_id: Optional[str], resource: str, email: Optional[str] = 
         limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[DEFAULT_PLAN])
         base["plan"] = plan
 
-        # Starter's conversation cap is monthly, not daily (landing page:
-        # "500 conversations per month") — a plan signals this by defining
-        # tickets_per_month instead of tickets_per_day. Everything else
-        # (free/trial/founding_free, plus growth/enterprise's unlimited
-        # tickets_per_day) goes through the existing daily path unchanged.
-        is_monthly_tickets = resource == "tickets" and "tickets_per_month" in limits
         # Trial's AI-reply cap is a lifetime total across the whole trial, not
         # a daily allowance — a plan signals this by defining ai_replies_total
         # instead of ai_replies_per_day. No reset logic at all: the counter
         # only ever goes up, read straight off tenants.ai_replies_used_total.
         is_lifetime_ai_replies = resource == "ai_replies" and "ai_replies_total" in limits
-        if is_monthly_tickets:
-            limit = limits["tickets_per_month"]
+        if resource == "conversations":
+            limit = limits.get("conversations_per_month")
             if limit is None:
                 return base
-            used = _reset_monthly_tickets_if_new_month(tenant)
-            base["reset_at"] = _next_month_reset_at()
+            start, end = get_billing_period(tenant, plan)
+            used = _count_conversations(tenant_id, start)
+            base["reset_at"] = _iso(end)
         elif is_lifetime_ai_replies:
             limit = limits["ai_replies_total"]
             if limit is None:
@@ -436,7 +426,7 @@ def check_limit(tenant_id: Optional[str], resource: str, email: Optional[str] = 
         })
         if used >= limit:
             base["reason"] = (
-                "monthly_limit_reached" if is_monthly_tickets
+                "monthly_limit_reached" if resource == "conversations"
                 else "trial_limit_reached" if is_lifetime_ai_replies
                 else "daily_limit_reached" if resource in _DAILY_RESOURCES
                 else "plan_limit_reached"
@@ -509,8 +499,7 @@ def check_ai_entitlement(tenant_id: Optional[str], email: Optional[str] = None) 
 
 
 def record_usage(tenant_id: Optional[str], resource: str) -> None:
-    """Increment the usage counter for a daily (or, for tickets on a
-    tickets_per_month plan, monthly) resource. No-op for count-based
+    """Increment the usage counter for a daily resource. No-op for count-based
     resources (brands/users/gmail_accounts are counted live from their own
     tables, nothing to increment)."""
     if not tenant_id or resource not in _DAILY_RESOURCES:
@@ -520,14 +509,6 @@ def record_usage(tenant_id: Optional[str], resource: str) -> None:
         if not tenants:
             return
         tenant = tenants[0]
-
-        if resource == "tickets":
-            plan = _resolve_plan(tenant)
-            limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[DEFAULT_PLAN])
-            if "tickets_per_month" in limits:
-                used = _reset_monthly_tickets_if_new_month(tenant)
-                supabase_update("tenants", {"id": f"eq.{tenant_id}"}, {"usage_tickets_this_month": used + 1})
-                return
 
         if resource == "ai_replies":
             plan = _resolve_plan(tenant)
@@ -542,6 +523,109 @@ def record_usage(tenant_id: Optional[str], resource: str) -> None:
         supabase_update("tenants", {"id": f"eq.{tenant_id}"}, {column: usage[resource] + 1})
     except Exception as e:
         logger.warning(f"[Plan] Failed to record {resource} usage for tenant {tenant_id}: {e}")
+
+
+# ---- Atomic AI-turn reservations ---------------------------------------------
+
+def reserve_ai_turn(tenant_id: Optional[str], conversation_key: Optional[str], email: Optional[str] = None) -> Dict[str, Any]:
+    """Claim capacity BEFORE calling the model. Paid plans are limited by
+    conversations, the trial by replies; other plans need no reservation.
+
+    Returns {allowed, reservation_id, unit, used, limit, reason}. Follow with
+    record_ai_reply_event(..., reservation=...) on success or
+    release_ai_turn() on failure (an abandoned one expires by itself).
+    Fails open on a database error, like every other gate in this module."""
+    free = {"allowed": True, "reservation_id": None, "unit": None, "reason": None}
+    if not tenant_id:
+        return free
+    try:
+        rows = supabase_select("tenants", {"id": f"eq.{tenant_id}"})
+        if not rows:
+            return free
+        tenant = rows[0]
+        if is_super_admin(email) or is_super_admin(tenant.get("email")):
+            return free
+        plan = _resolve_plan(tenant)
+        limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[DEFAULT_PLAN])
+        if "conversations_per_month" in limits:
+            unit, limit = "conversation", limits["conversations_per_month"]
+        elif "ai_replies_total" in limits:
+            unit, limit = "reply", limits["ai_replies_total"]
+        else:
+            return free
+        start, end = get_billing_period(tenant, plan)
+        result = supabase_rpc("reserve_ai_turn", {
+            "p_tenant": tenant_id, "p_key": str(conversation_key or "unknown"), "p_unit": unit,
+            "p_limit": limit, "p_period_start": _iso(start),
+        })
+        if not isinstance(result, dict):
+            logger.error(f"[Plan] reserve_ai_turn unavailable for tenant {tenant_id} — allowing")
+            return free
+        if not result.get("allowed"):
+            _notify_usage(tenant, unit, limit, limit, start, end)
+            return {"allowed": False, "reservation_id": None, "unit": unit, "used": result.get("used"), "limit": limit,
+                    "reason": "trial_limit_reached" if unit == "reply" else "monthly_limit_reached"}
+        return {"allowed": True, "reservation_id": result.get("reservation_id"), "unit": unit,
+                "limit": limit, "period_end": _iso(end), "reason": None}
+    except Exception as e:
+        logger.warning(f"[Plan] reserve_ai_turn failed for tenant {tenant_id}: {e} — allowing")
+        return free
+
+
+def release_ai_turn(reservation: Optional[Dict[str, Any]]) -> None:
+    """Give the slot back: the reply failed, or the case is human-only."""
+    if not reservation or not reservation.get("reservation_id"):
+        return
+    try:
+        supabase_update("ai_usage_turns", {"id": f"eq.{reservation['reservation_id']}", "status": "eq.reserved"},
+                        {"status": "released"})
+    except Exception as e:
+        logger.warning(f"[Plan] release_ai_turn failed: {e}")
+
+
+def luna_assisted(result: Dict[str, Any]) -> bool:
+    """Whether this turn counts toward a paid plan: a real generated reply that
+    is not a pure hand-off to a human. Preparing an action for the merchant's
+    approval is assistance."""
+    if not (result.get("reply_body") and result.get("ai_reply_generated")):
+        return False
+    return not (result.get("escalate") and not result.get("action_taken"))
+
+
+def _commit_ai_turn(tenant_id: str, reservation: Dict[str, Any]) -> None:
+    result = supabase_rpc("commit_ai_turn", {"p_id": reservation["reservation_id"]})
+    if not isinstance(result, dict) or not result.get("committed"):
+        return
+    used, limit = result.get("used"), reservation.get("limit")
+    if used is None or not limit or used < math.ceil(limit * 0.8):
+        return
+    rows = supabase_select("tenants", {"id": f"eq.{tenant_id}"})
+    if rows:
+        start = _parse_dt(result.get("period_start"))
+        end = _parse_dt(reservation.get("period_end"))
+        _notify_usage(rows[0], reservation["unit"], used, limit, start, end)
+
+
+def _notify_usage(tenant: dict, unit: str, used: int, limit: int,
+                  period_start: Optional[datetime], period_end: Optional[datetime]) -> None:
+    """Email the merchant once at 80% and once at 100% per period. The primary
+    key on usage_notifications is what makes it "once"."""
+    if not period_start:
+        return
+    threshold = 100 if used >= limit else 80
+    try:
+        supabase_insert("usage_notifications", {
+            "tenant_id": tenant["id"], "period_start": _iso(period_start), "threshold": threshold,
+        })
+    except Exception:
+        return  # already sent for this period
+    if not tenant.get("email"):
+        return
+    from src.services.system_email_service import send_usage_notice
+    renews = period_end.strftime("%d %B %Y") if period_end and unit == "conversation" else None
+    threading.Thread(
+        target=send_usage_notice, args=(tenant["email"], threshold, used, limit, unit, renews), daemon=True,
+    ).start()
 
 
 def build_limit_error(resource: str, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -592,6 +676,7 @@ def record_ai_reply_event(
     ticket_id: Optional[str] = None,
     customer_identifier: Optional[str] = None,
     model_used: Optional[str] = None,
+    reservation: Optional[Dict[str, Any]] = None,
 ) -> None:
     """The one call every AI-reply-generating channel makes after a successful
     generation — increments the same tenant-scoped counter record_ai_reply()
@@ -600,7 +685,16 @@ def record_ai_reply_event(
     (message_processor.py) and Chat Widget (v2_chat_widget.py) call this
     instead of record_ai_reply() directly, so neither can drift out of sync
     with the other's counting."""
-    record_usage(tenant_id, "ai_replies")
+    if tenant_id and reservation and reservation.get("reservation_id"):
+        try:
+            _commit_ai_turn(tenant_id, reservation)
+        except Exception as e:
+            logger.warning(f"[Plan] Failed to commit AI turn for tenant {tenant_id}: {e}")
+        # The trial counter is incremented inside commit_ai_turn.
+        if reservation.get("unit") != "reply":
+            record_usage(tenant_id, "ai_replies")
+    else:
+        record_usage(tenant_id, "ai_replies")
     if not tenant_id:
         return
     try:
@@ -659,18 +753,14 @@ def get_usage_summary(tenant_id: str) -> Dict[str, Any]:
         limits = PLAN_LIMITS["enterprise"] if admin else PLAN_LIMITS.get(plan, PLAN_LIMITS[DEFAULT_PLAN])
         usage = _reset_usage_if_new_day(tenant)
 
-        # Starter tracks tickets monthly (see check_limit/record_usage) — the
-        # daily usage_today.tickets counter is never incremented for it, so
-        # tickets_used/tickets_limit/upgrade_required below must read from
-        # the monthly counter instead, or they'd silently show 0/unlimited
-        # regardless of real usage.
-        is_monthly_tickets = "tickets_per_month" in limits
-        if is_monthly_tickets:
-            tickets_limit = limits.get("tickets_per_month")
-            tickets_used = _reset_monthly_tickets_if_new_month(tenant)
-        else:
-            tickets_limit = limits.get("tickets_per_day")
-            tickets_used = usage["tickets"]
+        tickets_limit = limits.get("tickets_per_day")
+        tickets_used = usage["tickets"]
+
+        period_start, period_end = get_billing_period(tenant, plan)
+        conversations_limit = None if admin else limits.get("conversations_per_month")
+        conversations_used = (
+            _count_conversations(tenant_id, period_start) if conversations_limit is not None else None
+        )
 
         trial_start, trial_end = get_trial_dates(tenant)
         trial_days_remaining = None
@@ -708,7 +798,8 @@ def get_usage_summary(tenant_id: str) -> Dict[str, Any]:
 
         ai_quota_exhausted = ai_replies_trial_remaining is not None and ai_replies_trial_remaining <= 0
         tickets_exhausted = tickets_limit is not None and tickets_used >= tickets_limit
-        upgrade_required = False if admin else (ai_quota_exhausted or tickets_exhausted)
+        conversations_exhausted = conversations_limit is not None and conversations_used >= conversations_limit
+        upgrade_required = False if admin else (ai_quota_exhausted or tickets_exhausted or conversations_exhausted)
 
         return {
             "plan": plan,
@@ -722,7 +813,17 @@ def get_usage_summary(tenant_id: str) -> Dict[str, Any]:
             "usage_today": usage,
             "limits": limits,
             "tickets_used_this_period": tickets_used,
-            "tickets_period": "month" if is_monthly_tickets else "day",
+            "tickets_period": "day",
+            "conversations_used": conversations_used,
+            "conversations_limit": conversations_limit,
+            "conversations_remaining": (
+                None if conversations_limit is None else max(0, conversations_limit - conversations_used)
+            ),
+            "period_end": _iso(period_end),
+            "billing_provider": tenant.get("billing_provider"),
+            "renews_at": tenant.get("billing_period_end") if plan in PAID_PLANS and not tenant.get("billing_cancel_at") else None,
+            "cancels_at": tenant.get("billing_cancel_at"),
+            "billing_status": tenant.get("paddle_subscription_status"),
             "tickets_remaining_today": None if tickets_limit is None else max(0, tickets_limit - tickets_used),
             "ai_replies_remaining_today": None if ai_limit is None else max(0, ai_limit - usage["ai_replies"]),
             "emails_remaining_today": None if emails_limit is None else max(0, emails_limit - usage["emails"]),

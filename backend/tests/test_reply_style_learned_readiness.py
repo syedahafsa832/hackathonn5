@@ -68,7 +68,7 @@ def _fake_select(brands=None, tickets_by_brand=None, examples_by_brand=None):
             bid = _strip_eq(params.get("id") or "")
             return [brands[bid]] if bid in brands else []
         if table == "tickets":
-            bid = _strip_eq(params.get("brand_id") or "")
+            bid = _strip_eq(params.get("store_id") or "")
             return tickets_by_brand.get(bid, [])
         if table == "reply_style_examples":
             bid = _strip_eq(params.get("brand_id") or "")

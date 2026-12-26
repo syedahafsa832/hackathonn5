@@ -1003,7 +1003,8 @@ async def delete_brand(
         raise HTTPException(status_code=500, detail="Failed to delete brand")
 
 
-async def _connect_shopify_credentials(brand_id: str, tenant_id: str, shop_domain: str, access_token: str) -> dict:
+async def _connect_shopify_credentials(brand_id: str, tenant_id: str, shop_domain: str, access_token: str,
+                                       token_data: Optional[dict] = None) -> dict:
     """Core of connecting a Shopify store to a brand — shared by the manual
     access-token endpoint below and the OAuth callback (shopify_auth.py),
     so the domain-conflict-claim logic only exists once. Never raises
@@ -1020,7 +1021,12 @@ async def _connect_shopify_credentials(brand_id: str, tenant_id: str, shop_domai
     # reuse client_shopify.shop_domain everywhere below, instead of a
     # second hand-rolled normalization that didn't strip the scheme and
     # let "https://store.myshopify.com" get stored verbatim.
-    client_shopify = ShopifyClient(shop_domain, access_token)
+    try:
+        client_shopify = ShopifyClient(shop_domain, access_token)
+    except ValueError as e:
+        return {"success": False, "status_code": 400, "error": str(e), "error_code": "connection_failed"}
+    from src.services.shopify_tokens import token_fields
+    token_data = token_data or token_fields({"access_token": access_token})
     shop_domain = client_shopify.shop_domain
     validation = await client_shopify.validate_connection()
 
@@ -1029,7 +1035,7 @@ async def _connect_shopify_credentials(brand_id: str, tenant_id: str, shop_domai
 
     shopify_fields = {
         "shopify_domain": shop_domain,
-        "shopify_access_token": encrypt_token(access_token),
+        **token_data,
         "shopify_shop_name": validation.get("shop_name"),
         "shopify_connected": True,
         "tenant_id": tenant_id,
@@ -1062,7 +1068,7 @@ async def _connect_shopify_credentials(brand_id: str, tenant_id: str, shop_domai
             active_brand_id = existing_brand["id"]
             supabase_update("brands", {"id": f"eq.{active_brand_id}"}, {
                 "tenant_id": tenant_id,
-                "shopify_access_token": encrypt_token(access_token),
+                **token_data,
                 "shopify_connected": True,
                 "is_active": True,
             })
@@ -1187,7 +1193,10 @@ async def shopify_oauth_start(
     try:
         auth_url = get_authorize_url(brand_id, shop, return_to)
     except ValueError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"[v2/brands] Could not start Shopify OAuth; error_type={type(e).__name__}")
+        raise HTTPException(status_code=503, detail="Could not start the Shopify connection. Please try again.")
     return {"auth_url": auth_url}
 
 
