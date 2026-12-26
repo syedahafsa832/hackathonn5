@@ -9,7 +9,7 @@ Not verified yet. Two IDs are in play:
 - `318aa2414af4212af29db595006dc4b0` (given by the owner). It appears in neither repository, their history nor any local env file.
 - an ID ending `dd06b9` in the local `.env` files.
 
-The Dev Dashboard needs the owner's login, so which app each belongs to is unknown. Do not change Render until both are matched.
+The production env file (`backend/hackathonn5.env`) uses `318aa241…`, so treat that as the live app; `dd06b9` is only in the old local `.env`. The app names still need the Dev Dashboard. Note the production `API_BASE_URL` is `https://backend.tresolv.online`.
 
 1. Render → backend service → Environment → `SHOPIFY_CLIENT_ID` (do not reveal the secret).
 2. Shopify Dev Dashboard → each of CustomerSupport, tResolv, resolv, lastcustomersupport → Settings → compare the Client ID.
@@ -19,6 +19,8 @@ A custom app can only be installed on the store(s) in one Plus organisation or t
 To onboard unrelated merchants by OAuth you need a public app. Keep the current app for your own testing.
 
 ## 2. Deploy **(approval)**
+
+**Migrations 068, 069 and 070 were applied to the live `Customer_support` database on 2026-12-26.** Step 2 below is done.
 
 1. Back up the database (Supabase → Database → Backups; also export the `brands` and `tenants` tables). Restore is the rollback for data.
 2. Apply `backend/migrations/068_billing_usage_preview.sql`, `069_shopify_security.sql`, then `070_chat_verification.sql`.
