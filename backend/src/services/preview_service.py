@@ -35,7 +35,7 @@ from src.lib.supabase_client import (
 )
 from src.services import sandbox_data
 from src.services.preview_knowledge import (
-    compact_page, contact_email, date_facts, tracking_note, embedded_help_feeds, find_contradictions, feed_articles, help_feed, is_help_centre, page_kind, page_priority,
+    compact_page, contact_email, date_facts, drop_early_promises, tracking_note, embedded_help_feeds, find_contradictions, feed_articles, help_feed, is_help_centre, page_kind, page_priority,
     select_evidence, situation, structured_faq, suggested_questions, usable_source,
 )
 
@@ -617,7 +617,8 @@ _SITUATIONS = {
     "waiting": (
         "The customer has been waiting. Write 55 to 90 words in this shape: a short, sincere apology for the wait; what the store publishes about when tracking normally updates "
         "(the longest published time), and that their wait is well past it if it is; ask them to email the STORE CONTACT with their order number so the team can trace it; "
-        "then any published promise about orders that don't arrive, with its exact time limit and what it is counted from. Don't tell them to wait or check again."),
+        "then any published promise about orders that don't arrive, written as \"If it still hasn't arrived [limit] after [event], ...\". CALCULATED DATES says whether that limit has been reached: never say the customer "
+        "is eligible now when it has not, or when they gave no date. Don't tell them to wait or check again."),
 }
 
 
@@ -732,6 +733,7 @@ def parse_answer(content: str, pages: List[Dict[str, str]], question: str = "") 
     conflict = conflict and len(sources) > 1  # one page can't contradict itself here
     evidence = f"{evidence}\n{question}\n{orders}\n{date_facts(question, usable, datetime.now(timezone.utc).date())}"
     answer = _drop_invented_spans(answer, evidence)
+    answer = drop_early_promises(question, answer, usable, datetime.now(timezone.utc).date())
     # A range has to come from a page Luna cites: "1-5 days" about replies to email
     # is not evidence for tracking.
     cited = "\n".join(p["text"] for p in usable if p["id"] in ids) + f"\n{question}\n{orders}"

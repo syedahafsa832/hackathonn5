@@ -511,3 +511,33 @@ def test_reply_limit_leaves_room_for_the_reasoning_backup(monkeypatch):
     monkeypatch.setattr(ai_provider_manager, 'create_chat_completion', complete)
     asyncio.run(ps._call_model([]))
     assert seen['max_tokens'] >= 1000
+
+
+GUARANTEE = page("If your order has not arrived within 30 days after placing it, you are eligible for a reshipment or a full refund.\n"
+                 "Tracking updates may take 2-5 days to appear.", '/pages/delayed', 's1')
+EARLY = ("I'm sorry for the wait. Since your order is over 30 days old, you're eligible for a full refund or a free reshipment. "
+         "Email us with your order number.")
+
+
+@pytest.mark.parametrize('question,claim_kept', [
+    ("I ordered a beanie three weeks ago, but my tracking hasn't updated. Can you help?", False),
+    ("My tracking hasn't updated. Can you help?", False),
+    ("I ordered a beanie six weeks ago, but my tracking hasn't updated. Can you help?", True),
+])
+def test_refund_eligibility_is_never_claimed_early(question, claim_kept):
+    from src.services.preview_knowledge import drop_early_promises
+    result = drop_early_promises(question, EARLY, [GUARANTEE], date(2027, 1, 1))
+    assert ('eligible' in result) is claim_kept and 'order number' in result
+
+
+def test_conditional_guarantee_is_kept_and_limit_status_is_given():
+    from src.services.preview_knowledge import drop_early_promises
+    question = "I ordered a beanie three weeks ago, but my tracking hasn't updated"
+    answer = "If it hasn't arrived 30 days after you placed it, you can get a full refund."
+    assert drop_early_promises(question, answer, [GUARANTEE], date(2027, 1, 1)) == answer
+    assert 'January 10, which has NOT been reached yet' in date_facts(question, [GUARANTEE], date(2027, 1, 1))
+
+
+def test_early_promise_is_removed_from_the_final_answer():
+    content = json.dumps({'reply_body': EARLY, 'source_ids': ['s1'], 'verified': True})
+    assert 'eligible' not in ps.parse_answer(content, [GUARANTEE], "My tracking hasn't updated")['answer']
