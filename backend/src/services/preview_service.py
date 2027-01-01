@@ -61,9 +61,9 @@ RESEARCH_VERSION = 3    # raise when research improves: open interviews are then
 CRAWL_SECONDS = 30
 USER_AGENT = "tResolv-InterviewPreview/1.0 (+https://www.tresolv.online/interview)"
 
-PREVIEWS_PER_IP_PER_DAY = 3
+PREVIEWS_PER_IP_PER_DAY = 20
 PREVIEWS_PER_DAY = 100
-QUESTIONS_PER_IP_PER_DAY = 30
+QUESTIONS_PER_IP_PER_DAY = 100
 MONTHLY_BUDGET_USD = 20.0
 COST_RESERVE_USD = 0.01  # deliberately above a normal answer's real cost
 
