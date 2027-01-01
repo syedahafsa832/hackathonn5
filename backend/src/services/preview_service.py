@@ -55,6 +55,7 @@ PAGE_TEXT_CHARS = 12000
 ARTICLE_CHARS = 3000
 PROMPT_SOURCE_CHARS = 12000
 MAX_HISTORY = 3
+MAX_REPLY_TOKENS = 1200  # the Groq backup spends several hundred on reasoning before it writes
 RETRY_WITHIN_SECONDS = 14
 RESEARCH_VERSION = 3    # raise when research improves: open interviews are then re-read once
 CRAWL_SECONDS = 30
@@ -756,7 +757,7 @@ async def _call_model(messages: List[Dict[str, str]]):
         return reason
 
     response, label, model, usage = await ai_provider_manager.create_chat_completion(
-        messages=messages, temperature=0.2, max_tokens=500, response_format={"type": "json_object"},
+        messages=messages, temperature=0.2, max_tokens=MAX_REPLY_TOKENS, response_format={"type": "json_object"},
         allow_deepseek_fallback=False, purpose="preview", validate_response=validate,
     )
     usage["attempts"] = (usage.get("attempts") or 1) + empties

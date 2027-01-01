@@ -497,3 +497,17 @@ def test_failed_reread_keeps_the_old_pages(monkeypatch):
     monkeypatch.setattr(ps, 'supabase_update', lambda *a: None)
     old = {'store_domain': 'shop.example', 'pages': [page('Old text')]}
     assert asyncio.run(ps._current_pages(old, 'h'))[0]['text'] == 'Old text'
+
+
+def test_reply_limit_leaves_room_for_the_reasoning_backup(monkeypatch):
+    """The Groq backup used 595 tokens, reasoning included, on a real question."""
+    import asyncio
+    from src.services.ai_provider_manager import ai_provider_manager
+    seen = {}
+
+    async def complete(**kwargs):
+        seen.update(kwargs)
+        return None, 'x', 'x', {}
+    monkeypatch.setattr(ai_provider_manager, 'create_chat_completion', complete)
+    asyncio.run(ps._call_model([]))
+    assert seen['max_tokens'] >= 1000
