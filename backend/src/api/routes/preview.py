@@ -17,9 +17,15 @@ class SessionBody(BaseModel):
     url: str = Field(..., max_length=300)
 
 
+class Turn(BaseModel):
+    question: str = Field("", max_length=preview_service.MAX_QUESTION_CHARS)
+    answer: str = Field("", max_length=1200)
+
+
 class AskBody(BaseModel):
     token: str = Field(..., max_length=100)
     question: str = Field(..., max_length=preview_service.MAX_QUESTION_CHARS)
+    history: list[Turn] = Field(default_factory=list, max_length=10)
 
 
 def client_ip(request: Request) -> str:
@@ -55,6 +61,7 @@ async def create_session(body: SessionBody, request: Request):
 @router.post("/ask")
 async def ask(body: AskBody, request: Request):
     try:
-        return await preview_service.ask(body.token, body.question, client_ip(request))
+        return await preview_service.ask(body.token, body.question, client_ip(request),
+                                         [turn.model_dump() for turn in body.history])
     except preview_service.PreviewError as e:
         raise _http(e)

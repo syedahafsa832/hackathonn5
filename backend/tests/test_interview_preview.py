@@ -52,7 +52,7 @@ HOME = """<html><head><title>Shop</title></head><body><h1>Cosy socks</h1>
 <script>steal()</script><a href="/pages/faq">FAQ</a><a href="https://other.com/faq">x</a></body></html>"""
 
 
-def test_reads_at_most_eight_pages_of_the_same_store(monkeypatch):
+def test_reads_a_bounded_number_of_pages_of_the_same_store(monkeypatch):
     fetched = []
 
     def fake_fetch(url):
@@ -64,7 +64,7 @@ def test_reads_at_most_eight_pages_of_the_same_store(monkeypatch):
 
     monkeypatch.setattr(ps, "safe_fetch", fake_fetch)
     host, pages = ps.read_store("store.com")
-    assert host == "store.com" and len(pages) == 8
+    assert host == "store.com" and len(pages) == ps.MAX_PAGES
     assert len(fetched) <= ps.MAX_FETCH_ATTEMPTS
     assert all(u.startswith("https://store.com") for u in fetched)
     assert "discount" not in pages[0]["text"] and "steal" not in pages[0]["text"]
