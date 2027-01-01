@@ -405,8 +405,25 @@ def date_facts(question, pages, today):
         for n in [n for n in sorted(windows) if 5 <= n <= 120][:6]:
             end = first + timedelta(days=n)
             facts.append(f"{n} days after {_show(first)} is {_show(end)}" + "".join(
-                f", so {_show(d)} is {'within' if d <= end else 'too late for'} a {n}-day limit" for d in asked) + ".")
+                f", so {_show(d)} is {'within' if d <= end else 'too late for'} a {n}-day limit" for d in asked)
+                + ("" if returning else f", which has {'passed' if end <= today else 'NOT been reached yet'}") + ".")
     return " ".join(facts)
+
+
+_PROMISE = re.compile(r"\b(?:eligible|entitled|qualif\w+|refund|reship\w*|replacement)\b", re.I)
+_CONDITION = re.compile(r"\b(?:if|once|until|unless|when|should|whether|after|may|might|could)\b", re.I)
+
+
+def drop_early_promises(question, answer, pages, today):
+    """Cut "you're eligible for a refund" from a reply about a late order, unless the
+    customer's own dates show that every published waiting limit has passed."""
+    if situation(question) != "waiting":
+        return answer
+    facts = date_facts(question, pages, today)
+    if "which has passed" in facts and "NOT been reached" not in facts:
+        return answer
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", answer) if not (_PROMISE.search(s) and not _CONDITION.search(s))]
+    return " ".join(kept) or answer
 
 
 # ---- Contradictions -------------------------------------------------------------
