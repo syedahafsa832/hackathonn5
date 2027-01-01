@@ -703,6 +703,15 @@ def _unsupported_numbers(answer: str, evidence: str) -> bool:
                 or [n for n in re.findall(r"\d+", answer) if n not in known and n.lstrip("0") not in known])
 
 
+def _end_neutrally(answer: str) -> str:
+    """After "please confirm with the store", don't go on to state one side as fact."""
+    parts = re.split(r"(?<=[.!?])\s+", answer)
+    asked = [i for i, part in enumerate(parts) if re.search(r"confirm|in writing|written", part, re.I)]
+    if not asked:
+        return answer
+    return " ".join(parts[:asked[0] + 1] + [p for p in parts[asked[0] + 1:] if re.match(r"either way|in both cases|regardless", p, re.I)])
+
+
 def parse_answer(content: str, pages: List[Dict[str, str]], question: str = "") -> Dict[str, Any]:
     """Links, contact details and figures must exist in our own copy of the store."""
     try:
@@ -731,6 +740,8 @@ def parse_answer(content: str, pages: List[Dict[str, str]], question: str = "") 
     orders = "\n".join(f"{o['number']} {o['summary']}" for o in demo_orders()) if demo else ""
     answer = re.sub(r"\s*[\[(]s\d+(?:\s*,\s*s\d+)*[\])]", "", answer)  # internal source labels
     conflict = conflict and len(sources) > 1  # one page can't contradict itself here
+    if conflict:
+        answer = _end_neutrally(answer)
     evidence = f"{evidence}\n{question}\n{orders}\n{date_facts(question, usable, datetime.now(timezone.utc).date())}"
     answer = _drop_invented_spans(answer, evidence)
     answer = drop_early_promises(question, answer, usable, datetime.now(timezone.utc).date())

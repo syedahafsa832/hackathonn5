@@ -541,3 +541,9 @@ def test_conditional_guarantee_is_kept_and_limit_status_is_given():
 def test_early_promise_is_removed_from_the_final_answer():
     content = json.dumps({'reply_body': EARLY, 'source_ids': ['s1'], 'verified': True})
     assert 'eligible' not in ps.parse_answer(content, [GUARANTEE], "My tracking hasn't updated")['answer']
+
+
+def test_a_conflict_answer_does_not_end_by_picking_a_side():
+    start = 'The FAQ says you pay nothing. The Terms say you pay. Please email help@shop.example for written confirmation.'
+    assert ps._end_neutrally(start + ' Customers are responsible for all duties.') == start
+    assert ps._end_neutrally(start + ' Either way, the item must be unused.').endswith('must be unused.')
