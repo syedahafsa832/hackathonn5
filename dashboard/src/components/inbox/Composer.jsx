@@ -51,7 +51,7 @@ export default function Composer({ ticket, isHuman, isWriting, onTakeOver, takin
   }
 
   return (
-    <div className="composer stack-sm">
+    <div className={`composer stack-sm is-${mode}`}>
       <div><Segmented label="What to write" items={modes} value={mode} onChange={setPicked} /></div>
       {mode === 'reply' && (isHuman ? (
         <>

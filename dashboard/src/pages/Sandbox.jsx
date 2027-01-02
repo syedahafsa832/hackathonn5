@@ -124,7 +124,7 @@ function Scenario({ id }) {
 }
 
 const Message = ({ who, note, draft, body }) => (
-  <article className={`msg${who === 'Luna' ? ' is-out is-luna' : ''}${draft ? ' is-draft' : ''}`}><div className="msg-meta"><strong>{who}</strong>{note && <span>{note}</span>}</div><div className="msg-body pre">{body}</div></article>
+  <article className={`msg${who === 'Luna' ? ' is-out is-luna' : ''}${draft ? ' is-draft' : ''}`}><div className="msg-main"><div className="msg-meta"><strong>{who}</strong>{note && <span>{note}</span>}</div><div className="msg-body pre">{body}</div></div></article>
 );
 
 function Evidence({ order, product, source, policy } = {}) {

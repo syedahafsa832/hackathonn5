@@ -50,15 +50,12 @@ export default function ApprovalCard({ action, selected, onSelect, onApprove, on
 
   const label = actionLabel(action);
   return (
-    <article className="approval">
+    <article className="approval has-rail">
       <input type="checkbox" checked={selected} onChange={onSelect} aria-label={`Select ${label} ${orderRef(action)}`} />
-      <div className="grow stack-sm">
-        <div className="spread" style={{ alignItems: 'flex-start' }}>
-          <div>
-            <h3>{label}{orderRef(action) && ` for order ${orderRef(action)}`}</h3>
-            <p className="small muted">{action.customer_name || action.customer_email}{total > 0 && `  ·  Order total ${formatMoney(total)}`}</p>
-          </div>
-          <time className="small muted num" title={formatDateTime(action.created_at)}>{formatAge(action.created_at)}</time>
+      <div className="approval-main stack-sm">
+        <div>
+          <h3>{label}{orderRef(action) && `${/order$/i.test(label) ? '' : ' for order'} ${orderRef(action)}`}</h3>
+          <p className="small muted">{action.customer_name || action.customer_email}{'  ·  '}<time title={formatDateTime(action.created_at)}>{formatAge(action.created_at)}</time></p>
         </div>
 
         {action.original_message && <blockquote>{decodeHtml(action.original_message).slice(0, 200)}</blockquote>}
@@ -81,32 +78,31 @@ export default function ApprovalCard({ action, selected, onSelect, onApprove, on
             <p className="pre">{data.policy_evidence ? decodeHtml(data.policy_evidence) : 'We found policy information that needs a person to read it.'}</p>
           </details>
         )}
+      </div>
 
+      <div className="approval-rail">
+        {total > 0 && <div className="approval-total"><span className="small muted">Order total</span><strong className="num">{formatMoney(total)}</strong></div>}
         {rejecting ? (
           <form className="stack-sm" onSubmit={reject}>
             <Field label="Why are you rejecting this?"><input className="input" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            <div className="row">
-              <Button variant="danger-solid" type="submit" loading={busy} disabled={!reason.trim()}>Reject request</Button>
-              <Button onClick={() => setRejecting(false)} disabled={busy}>Go back</Button>
-            </div>
+            <Button variant="danger-solid" type="submit" loading={busy} disabled={!reason.trim()}>Reject request</Button>
+            <Button onClick={() => setRejecting(false)} disabled={busy}>Go back</Button>
           </form>
         ) : (
-          <>
+          <div className="stack-sm">
             {isRefund && (
               <Field
                 label="Amount to refund"
                 error={amountError}
-                hint={data.requested_amount != null ? `The customer asked for ${formatMoney(data.requested_amount)}. Leave blank to refund the full ${formatMoney(total)}.` : `Leave blank to refund the full ${total > 0 ? formatMoney(total) : 'order'}.`}
+                hint={data.requested_amount != null ? `They asked for ${formatMoney(data.requested_amount)}. Blank refunds it all.` : 'Blank refunds it all.'}
               >
-                <input className="input num" style={{ maxWidth: 190 }} type="number" inputMode="decimal" min="0.01" step="0.01" placeholder={total > 0 ? `Full, ${formatMoney(total)}` : 'Full refund'} value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} />
+                <input className="input num" type="number" inputMode="decimal" min="0.01" step="0.01" placeholder={total > 0 ? `Full, ${formatMoney(total)}` : 'Full refund'} value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} />
               </Field>
             )}
-            <div className="row">
-              <Button variant="primary" onClick={approve} loading={busy}>{EXECUTE_LABELS[type] || 'Approve'}</Button>
-              <Button onClick={() => setRejecting(true)} disabled={busy}>Reject</Button>
-              {action.ticket_id && <Link className="small" style={{ marginLeft: 6 }} to={`/tickets/${action.ticket_id}`}>Open conversation</Link>}
-            </div>
-          </>
+            <Button variant="primary" onClick={approve} loading={busy}>{EXECUTE_LABELS[type] || 'Approve'}</Button>
+            <Button onClick={() => setRejecting(true)} disabled={busy}>Reject</Button>
+            {action.ticket_id && <Link className="small approval-open" to={`/tickets/${action.ticket_id}`}>Open conversation</Link>}
+          </div>
         )}
       </div>
     </article>

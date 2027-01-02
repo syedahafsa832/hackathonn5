@@ -20,6 +20,7 @@ const AcceptInvite = lazy(() => import('./pages/AcceptInvite'));
 const GoogleAuthCallback = lazy(() => import('./pages/GoogleAuthCallback'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const CustomerVoice = lazy(() => import('./pages/CustomerVoice'));
+const Results = lazy(() => import('./pages/Results'));
 const Automation = lazy(() => import('./pages/Automation'));
 const Training = lazy(() => import('./pages/Training'));
 const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
@@ -104,6 +105,7 @@ export default function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/tickets/:ticket_id?" element={<Inbox />} />
           <Route path="/actions" element={<Actions />} />
+          <Route path="/results" element={<Results />} />
           <Route path="/training" element={<Training />} />
           <Route path="/automation" element={<Automation />} />
           <Route path="/review" element={<ReviewQueue />} />

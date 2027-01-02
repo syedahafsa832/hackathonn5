@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import {
-  ClipboardCheck, CreditCard, FlaskConical, GraduationCap, House, Inbox, LifeBuoy, LogOut, MailWarning,
+  ChartNoAxesCombined, ClipboardCheck, CreditCard, FlaskConical, GraduationCap, House, Inbox, LifeBuoy, LogOut, MailWarning,
   MessageSquareHeart, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Store, UserRound, UserRoundCheck, Workflow, X,
 } from 'lucide-react';
 import { useActions, useEscalations, useMe, useQuarantineCount, useTickets } from '../hooks/useApi';
@@ -10,9 +10,9 @@ import { buildMailto } from './HelpContactLink';
 import Avatar from './Avatar';
 import { Wordmark } from './ui';
 
-// Grouped by what a merchant is doing: running support, improving Luna,
-// reading results, then setup. Only work that is waiting for a person gets a
-// filled badge.
+// Grouped by what a merchant is doing: running support, seeing and improving
+// Luna's work, hearing from customers. Setup sits apart at the bottom. Only
+// work that is waiting for a person gets a filled badge.
 const NAV = [
   { items: [
     { to: '/dashboard', label: 'Home', icon: House },
@@ -20,6 +20,7 @@ const NAV = [
     { to: '/actions', label: 'Needs you', icon: UserRoundCheck, count: 'waiting', alert: true },
   ] },
   { label: 'Luna', items: [
+    { to: '/results', label: 'Results', icon: ChartNoAxesCombined },
     { to: '/training', label: 'Training', icon: GraduationCap },
     { to: '/review', label: 'Review replies', icon: ClipboardCheck },
     { to: '/automation', label: 'Automation', icon: Workflow },
@@ -29,7 +30,7 @@ const NAV = [
     { to: '/customer-voice', label: 'Feedback', icon: MessageSquareHeart },
     { to: '/quarantine', label: 'Held emails', icon: MailWarning, count: 'held' },
   ] },
-  { label: 'Setup', items: [
+  { foot: true, items: [
     { to: '/brands', label: 'Store', icon: Store },
     { to: '/settings', label: 'Settings', icon: Settings },
   ] },
@@ -58,11 +59,11 @@ export default function Sidebar({ collapsed = false, onToggle, onClose }) {
       </div>
       <nav aria-label="Main">
         {NAV.map((group) => (
-          <div key={group.label || 'main'}>
+          <div key={group.items[0].to} className={group.foot ? 'nav-foot' : undefined}>
             {group.label && <div className="nav-label">{group.label}</div>}
             {group.items.map(({ to, label, icon: Icon, count, alert }) => (
               <NavLink key={to} to={to} className="nav-link" title={collapsed ? label : undefined} aria-label={collapsed ? label : undefined} onClick={onClose}>
-                <Icon size={17} strokeWidth={1.8} aria-hidden />
+                <Icon size={16} strokeWidth={1.9} aria-hidden />
                 {!collapsed && <span className="grow truncate">{label}</span>}
                 {counts[count] > 0 && <span className={`nav-count${alert ? ' is-alert' : ''}`}>{counts[count] > 99 ? '99+' : counts[count]}</span>}
               </NavLink>
@@ -112,7 +113,7 @@ function AccountMenu({ collapsed, onNavigate }) {
         {!collapsed && (
           <span className="grow">
             <span className="truncate" style={{ display: 'block', fontWeight: 500, lineHeight: 1.3 }}>{name}</span>
-            {role && <span className="small muted">Team account, {role}</span>}
+            {role && <span className="muted">{role}</span>}
           </span>
         )}
       </button>

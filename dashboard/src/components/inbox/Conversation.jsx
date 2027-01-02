@@ -8,6 +8,7 @@ import { buildThread, cleanBody } from '../../utils/conversation';
 import { buildEscalationBrief } from '../../utils/escalationTriage';
 import { formatDateTime } from '../../utils/format';
 import { customerName, humanize, statusInfo } from '../../utils/tickets';
+import Avatar, { LunaAvatar } from '../Avatar';
 import { bad, Button, Empty, LoadError, Notice, ok, Result, Status, Tag, useDocumentTitle } from '../ui';
 import Composer from './Composer';
 import OrderPanel from './OrderPanel';
@@ -78,6 +79,7 @@ export default function Conversation({ id, backTo }) {
     <section className="convo" aria-label="Conversation">
       <header className="convo-head">
         {back}
+        <Avatar name={customerName(ticket)} email={ticket.customer_email} size={36} />
         <div className="grow">
           <h2 className="truncate">{ticket.subject || customerName(ticket)}</h2>
           <div className="row small muted"><span className="truncate">{ticket.customer_email || customerName(ticket)}</span><Status tone={status.tone}>{status.label}</Status></div>
@@ -143,13 +145,13 @@ function Thread({ ticket, children }) {
   return (
     <div className="convo-scroll" ref={ref}>
       {messages.length === 0 && <p className="muted">There are no messages in this conversation.</p>}
-      {messages.map((m, i) => <Message key={`${m.created_at}-${i}`} message={m} customer={customerName(ticket)} />)}
+      {messages.map((m, i) => <Message key={`${m.created_at}-${i}`} message={m} customer={customerName(ticket)} email={ticket.customer_email} />)}
       {children}
     </div>
   );
 }
 
-function Message({ message, customer }) {
+function Message({ message, customer, email }) {
   const at = formatDateTime(message.created_at || message.timestamp);
   const body = cleanBody(message.content || message.message || message.text || '');
   // Notes are for the team only, so they never look like a sent message.
@@ -165,8 +167,11 @@ function Message({ message, customer }) {
   const cls = message.role === 'user' ? '' : ` is-out ${message.role === 'admin' ? 'is-team' : 'is-luna'}`;
   return (
     <article className={`msg${cls}${message.isDraft ? ' is-draft' : ''}`}>
-      <div className="msg-meta"><strong>{who}</strong>{message.isDraft && <span>Draft, not sent</span>}<span>{at}</span></div>
-      <div className="msg-body pre">{body}</div>
+      {who === 'Luna' ? <LunaAvatar size={30} /> : <Avatar name={who} email={message.role === 'user' ? email : undefined} size={30} />}
+      <div className="msg-main">
+        <div className="msg-meta"><strong>{who}</strong>{message.isDraft && <Tag tone="warning">Draft, not sent</Tag>}<span>{at}</span></div>
+        <div className="msg-body pre">{body}</div>
+      </div>
     </article>
   );
 }
@@ -193,7 +198,7 @@ function Details({ ticket, isHuman, onChanged }) {
         <h3>Conversation</h3>
         <dl className="dl">
           <dt>Customer</dt><dd>{customerName(ticket)}</dd>
-          <dt>Handled by</dt><dd>{isHuman ? 'Your team' : 'Luna'}</dd>
+          <dt>Handled by</dt><dd><strong>{isHuman ? 'Your team' : 'Luna'}</strong></dd>
           <dt>Channel</dt><dd>{humanize(ticket.channel || 'email')}</dd>
           {ticket.customer_sentiment && <><dt>Mood</dt><dd>{humanize(ticket.customer_sentiment)}</dd></>}
           {ticket.unread_count > 0 && <><dt>Unread</dt><dd>{ticket.unread_count}</dd></>}

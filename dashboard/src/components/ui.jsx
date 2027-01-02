@@ -150,6 +150,27 @@ export function Segmented({ items, value, onChange, label }) {
   );
 }
 
+/** A compact choice that sits in a line of text or a toolbar. */
+export function Picker({ items, value, onChange, label, quiet }) {
+  const byId = (raw) => items.find((t) => String(t.id) === raw).id;
+  return (
+    <select className={cx('picker', quiet && 'is-quiet')} aria-label={label} value={value} onChange={(e) => onChange(byId(e.target.value))}>
+      {items.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+    </select>
+  );
+}
+
+/** One block of an overview: a title, what it covers, the content, and where it leads. */
+export function Widget({ title, badge, sub, link, updatedAt, children, className }) {
+  return (
+    <section className={cx('widget', className)}>
+      <header><h3>{title}{badge}</h3>{sub && <p>{sub}</p>}</header>
+      <div className="widget-body">{children}</div>
+      {(link || updatedAt > 0) && <footer>{link || <span />}{updatedAt > 0 && <span className="muted">Updated {new Date(updatedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>}</footer>}
+    </section>
+  );
+}
+
 /** Luna appears where there is nothing else to look at, and nowhere else. */
 export function Luna({ size = 112 }) {
   return <img src="/luna/luna.webp" alt="" width={size} height={Math.round(size * 0.764)} style={{ width: size }} />;

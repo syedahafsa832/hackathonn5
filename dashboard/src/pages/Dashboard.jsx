@@ -1,21 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ChevronRight, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ThumbsDown, ThumbsUp } from 'lucide-react';
+import { TrendChart } from '../components/charts';
 import FilteredEmailsWidget from '../components/FilteredEmailsWidget';
+import PeriodControls from '../components/PeriodControls';
 import { PlanAlert, PlanSummary } from '../components/PlanNotice';
+import { SERIES } from '../components/results';
 import SetupChecklist from '../components/SetupChecklist';
-import VolumeChart from '../components/VolumeChart';
-import { Button, Empty, LoadError, Notice, Page, Section, Segmented, SkeletonRows, Status } from '../components/ui';
+import { Button, Empty, LoadError, Notice, Page, Picker, SkeletonRows, Status, Tag, Widget } from '../components/ui';
+import { inboxLink, OutcomesWidget, TrendWidget } from '../components/widgets';
 import { useBrand } from '../context/BrandContext';
 import { useActions, useAiMode, useBrandFeedback, useQuarantineCount, useTickets } from '../hooks/useApi';
 import { useNotifications } from '../hooks/useNotifications';
+import { usePeriod } from '../hooks/usePeriod';
+import { actionType } from '../utils/actions';
 import { isEmailConnected, isLiveMode } from '../utils/brand';
 import { classifyEscalationPriority } from '../utils/escalationTriage';
-import { formatAge, formatDuration, plural } from '../utils/format';
-import { computeTicketStats, customerName, dailyVolume, humanize, lastCustomerActivity, statusInfo } from '../utils/tickets';
+import { formatAge, plural } from '../utils/format';
+import { pulse, rangeText } from '../utils/insights';
+import { computeTicketStats, customerName, humanize, lastCustomerActivity, statusInfo } from '../utils/tickets';
 
-const RANGES = [{ id: 7, label: '7 days' }, { id: 30, label: '30 days' }, { id: 90, label: '90 days' }, { id: 0, label: 'All time' }];
 const ACTION_NAMES = { cancel_order: 'cancellation', change_address: 'address change' };
+const actionName = (a) => ACTION_NAMES[actionType(a)] || humanize(actionType(a)).toLowerCase();
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -36,36 +42,33 @@ export default function Dashboard() {
   useNewTicketAlert(live?.active);
 
   const waiting = (live?.escalated ?? 0) + (actions.data?.length ?? 0);
-  const title = brand?.name || 'Home';
+  const flow = useMemo(() => (tickets.data?.length ? pulse(tickets.data) : null), [tickets.data]);
+  // First thing to see while the store is empty, second once Luna has work to show.
+  const checklist = brand && <SetupChecklist brand={brand} />;
 
   return (
     <Page
-      title={title}
+      title={!flow || flow.today ? 'Today' : 'Home'}
       documentTitle={waiting > 0 ? `(${waiting}) Home` : 'Home'}
-      description={<LunaState mode={mode.data} unknown={mode.data === undefined} />}
-      actions={<Button to="/tickets">Open inbox</Button>}
+      actions={<><LunaState mode={mode.data} unknown={mode.data === undefined} /><Button to="/tickets">Open inbox</Button></>}
     >
       <PlanAlert />
-      {brand && <SetupChecklist brand={brand} />}
+      {checklist && !live?.total && checklist}
       <NotificationPrompt />
-      <NeedsYou tickets={tickets} actions={actions} />
-      <Results tickets={tickets} />
-      <div className="two-col">
-        <RecentConversations tickets={tickets} emailConnected={!brand || isEmailConnected(brand)} />
-        <div>
-          <Section title="Your plan"><PlanSummary /></Section>
-          <Section title="Email filter" description="Last 7 days"><FilteredEmailsWidget /></Section>
-        </div>
+      <div className="today">
+        <Pulse flow={flow} tickets={tickets} emailConnected={!brand || isEmailConnected(brand)} />
+        <Waiting tickets={tickets} actions={actions} />
       </div>
-      {brand && <RecentFeedback brandId={brand.id} />}
+      {checklist && live?.total > 0 && checklist}
+      <Overview tickets={tickets} actions={actions} brand={brand} />
     </Page>
   );
 }
 
 function LunaState({ mode, unknown }) {
-  if (unknown) return 'Your support at a glance.';
-  if (!isLiveMode(mode)) return <><Status>Luna is paused</Status> <Link to="/settings?tab=luna" style={{ marginLeft: 8 }}>Change</Link></>;
-  return <Status tone="success">Luna is on and answering customers</Status>;
+  if (unknown) return null;
+  if (!isLiveMode(mode)) return <span className="row small"><Status>Luna is paused</Status><Link to="/settings?tab=luna">Change</Link></span>;
+  return <Status tone="success">Luna is on</Status>;
 }
 
 // Notify when the number of active conversations goes up, never on first load.
@@ -97,180 +100,168 @@ function NotificationPrompt() {
   );
 }
 
-function NeedsYou({ tickets, actions }) {
-  const { data: held = 0 } = useQuarantineCount();
+const FLOWS = [{ id: 'total', label: 'Conversations' }, { id: 'luna', label: 'Answered by Luna' }];
 
-  const items = [];
-  (actions.data || []).forEach((a) => items.push({
-    key: `a${a.id}`, to: '/actions', at: a.created_at,
-    title: `Approve ${ACTION_NAMES[a.action_type] || humanize(a.action_type).toLowerCase()}${a.order_id ? ` for order #${String(a.order_id).replace(/^#/, '')}` : ''}`,
-    sub: a.customer_name || a.customer_email, tag: 'Approval', tone: 'warning',
-  }));
-  (tickets.data || []).filter((t) => t.status === 'escalated').forEach((t) => {
-    const { level, reasonLabel } = classifyEscalationPriority(t);
-    items.push({ key: t.id, to: `/tickets/${t.id}`, at: lastCustomerActivity(t), title: t.subject || 'Conversation needs a person', sub: `${customerName(t)}. ${reasonLabel}`, tag: level === 'urgent' ? 'Urgent' : 'Escalated', tone: level === 'urgent' ? 'danger' : 'warning' });
-  });
-
-  const loaded = tickets.data && actions.data;
-  const failed = !loaded && (tickets.error || actions.error);
-  const retry = () => { tickets.refetch(); actions.refetch(); };
-
+/** How the day is building up, against yesterday. */
+function Pulse({ flow, tickets, emailConnected }) {
+  const [metric, setMetric] = useState('total');
+  if (!flow) {
+    if (!tickets.data) return tickets.error ? <LoadError title="We couldn't load your conversations" error={tickets.error} onRetry={tickets.refetch} retrying={tickets.isFetching} /> : <div className="pulse"><div className="skeleton" style={{ height: 44, width: 220 }} /><div className="skeleton" style={{ height: 136, marginTop: 24 }} /></div>;
+    return (
+      <Empty luna title="No conversations yet" action={!emailConnected && <Button variant="primary" to="/onboarding">Connect your email</Button>}>
+        {emailConnected ? 'New customer messages will show up here.' : 'Connect your support email so Luna can start answering customers.'}
+      </Empty>
+    );
+  }
+  const { label } = FLOWS.find((f) => f.id === metric);
+  const earlier = flow.today ? 'Yesterday' : 'Previous period';
+  const hours = [[0, '12 AM'], [flow.nowIndex, `Now, ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`, true], [23, '11:59 PM']];
+  // The ends give way when "Now" is close enough to run into them.
+  const marks = flow.today ? hours.filter(([i], k) => k === 1 || Math.abs(i - flow.nowIndex) > 3).map(([i, text, strong]) => ({ i, text, strong })) : undefined;
   return (
-    <Section title="Needs you" action={items.length > 5 && <Link to="/actions">See all {items.length}</Link>}>
-      <div className="panel">
-        {failed ? <LoadError title="We couldn't check what needs you" error={failed} onRetry={retry} retrying={tickets.isFetching || actions.isFetching} />
-          : !loaded ? <SkeletonRows rows={2} />
-            : items.length === 0 ? (
-              <div className="panel-pad"><Status tone="success">You're all caught up. Nothing is waiting for a decision.</Status></div>
-            ) : (
-              <div className="list">
-                {items.slice(0, 5).map((item) => (
-                  <Link key={item.key} to={item.to} className="list-row needs">
-                    <span style={{ width: 84, flexShrink: 0 }}><Status tone={item.tone}>{item.tag}</Status></span>
-                    <span className="grow"><span className="list-title truncate" style={{ display: 'block' }}>{item.title}</span><span className="list-sub truncate" style={{ display: 'block' }}>{item.sub}</span></span>
-                    <span className="small muted num">{formatAge(item.at)}</span>
-                    <ChevronRight size={16} className="muted" aria-hidden />
-                  </Link>
-                ))}
-              </div>
-            )}
-        {held > 0 && <div className="panel-foot small"><span className="grow">{plural(held, 'email')} held back because Luna wasn't sure {held === 1 ? 'it was' : 'they were'} from a customer.</span><Link to="/quarantine">Check {held === 1 ? 'it' : 'them'}</Link></div>}
-      </div>
-    </Section>
+    <section className="pulse" aria-label={`${label}, ${flow.today ? 'today' : rangeText(flow.days).toLowerCase()}`}>
+      <dl className="figures">
+        <div><dt><Picker quiet label="Figure to show" items={FLOWS} value={metric} onChange={setMetric} />{!flow.today && <span className="muted">{rangeText(flow.days).toLowerCase()}</span>}</dt><dd className="num">{flow.now[metric]}</dd></div>
+        {flow.before && <div><dt>{flow.today ? 'Yesterday by now' : earlier}</dt><dd className="num is-before">{flow.before[metric]}</dd></div>}
+      </dl>
+      <TrendChart
+        type="line" rules="time" height={124} legend={false} table={false} endAt={flow.nowIndex} marks={marks} dates={2}
+        buckets={flow.buckets}
+        series={[{ ...SERIES[metric], label: flow.today ? 'Today' : label }]}
+        compare={flow.before ? { key: 'before', label: earlier, color: 'var(--c-before)', value: (b) => b.previous?.[metric] } : undefined}
+        label={`${label} adding up, ${flow.today ? 'today against yesterday' : rangeText(flow.days).toLowerCase()}`}
+      />
+    </section>
   );
 }
 
-function Metric({ label, value, note }) {
+const urgencyOf = (t) => classifyEscalationPriority(t);
+const escalatedOf = (tickets) => (tickets.data || []).filter((t) => t.status === 'escalated');
+
+/** The three places work can wait for a person, always in the same spot. */
+function Waiting({ tickets, actions }) {
+  const { data: held = 0 } = useQuarantineCount();
+  const requests = actions.data;
+  const people = tickets.data && escalatedOf(tickets);
+  const kinds = {};
+  (requests || []).forEach((a) => { const name = actionName(a); kinds[name] = (kinds[name] || 0) + 1; });
+  const urgent = (people || []).filter((t) => urgencyOf(t).level === 'urgent').length;
   return (
-    <div className="metric">
-      <div className="metric-label">{label}</div>
-      <div className="metric-value">{value ?? <span className="muted" style={{ fontSize: 18, fontWeight: 500 }}>No data yet</span>}</div>
-      <div className="metric-note">{note}</div>
+    <section className="waiting" aria-label="Waiting for you">
+      <Count label="Approvals" to="/actions?view=approvals" value={requests?.length} error={actions.error}>
+        {Object.entries(kinds).map(([name, n]) => plural(n, name)).join(', ') || 'Nothing to approve'}
+      </Count>
+      <Count label="Needs a person" to="/actions?view=conversations" value={people?.length} error={tickets.error} tag={urgent > 0 && <Tag tone="danger">{urgent} urgent</Tag>}>
+        {people?.length ? 'Luna handed these to you' : 'No conversations handed over'}
+      </Count>
+      <Count label="Held emails" to="/quarantine" value={held}>{held ? 'Unsure if a customer wrote them' : 'Nothing to check'}</Count>
+    </section>
+  );
+}
+
+function Count({ label, to, value, error, tag, children }) {
+  return (
+    <div>
+      <div className="spread"><span>{label}</span><Link to={to}>View</Link></div>
+      <div className="count num">{value ?? (error ? '–' : <span className="skeleton" />)}{tag}</div>
+      <p className="small muted">{value == null && error ? "This didn't load" : children}</p>
     </div>
   );
 }
 
-function Results({ tickets }) {
-  const [range, setRange] = useState(30);
-  const { data } = tickets;
-  const stats = useMemo(() => (data ? computeTicketStats(data, range) : null), [data, range]);
-  const volume = useMemo(() => (data ? dailyVolume(data, range || 90) : null), [data, range]);
-  const picker = <Segmented label="Time range" items={RANGES} value={range} onChange={setRange} />;
-
-  if (!stats) {
-    return (
-      <Section title="Luna's results" action={picker}>
-        {tickets.error ? (
-          <div className="panel"><LoadError title="We couldn't load your results" error={tickets.error} onRetry={tickets.refetch} retrying={tickets.isFetching} /></div>
-        ) : (
-          <div className="metrics" role="status" aria-label="Loading results">
-            {[0, 1, 2, 3].map((i) => <div key={i} className="metric"><div className="skeleton" style={{ height: 12, width: '60%' }} /><div className="skeleton" style={{ height: 24, width: '40%', margin: '12px 0 10px' }} /><div className="skeleton" style={{ height: 11, width: '75%' }} /></div>)}
-          </div>
-        )}
-      </Section>
-    );
-  }
-
-  if (stats.total === 0) {
-    return (
-      <Section title="Luna's results" action={picker}>
-        <div className="panel"><Empty title={data.length ? 'No conversations in this period' : 'Results appear with your first conversation'}>{data.length ? 'Try a longer time range.' : "You'll see how much Luna answers, how quickly, and what customers ask about."}</Empty></div>
-      </Section>
-    );
-  }
-
-  const topCount = stats.topIntents[0]?.count || 1;
+function Overview({ tickets, actions, brand }) {
+  const period = usePeriod(tickets.data, { compact: true });
+  const { summary } = period;
+  const at = tickets.dataUpdatedAt;
+  const any = tickets.data?.length > 0;
   return (
-    <Section title="Luna's results" description="Conversations started in this period." action={picker}>
-      <div className="metrics">
-        <Metric label="Answered by Luna" value={`${stats.answeredPct}%`} note={`${stats.answered} of ${plural(stats.total, 'conversation')}`} />
-        <Metric label="Typical first reply" value={formatDuration(stats.medianReplySeconds)} note="Median, Luna's replies" />
-        <Metric label="Happy customers" value={stats.csatPct != null ? `${stats.csatPct}%` : null} note={stats.surveyed ? `From ${plural(stats.surveyed, 'survey reply', 'survey replies')}` : 'No survey replies yet'} />
-        <Metric label="Closed" value={stats.resolved} note={`${stats.active} still active, ${stats.escalated} escalated`} />
+    <section>
+      <div className="title-row"><h2>Your overview</h2>{any && <Button to="/results">All results</Button>}</div>
+      {any && <PeriodControls period={period} />}
+      <div className="overview">
+        {any && (
+          <>
+            <OutcomesWidget summary={summary} updatedAt={at} />
+            <TrendWidget summary={summary} metric="rate" updatedAt={at} />
+            <NeedsYou tickets={tickets} actions={actions} />
+            <TrendWidget summary={summary} metric="reply" updatedAt={at} />
+            <TopTopics summary={summary} />
+            <Recent tickets={tickets} />
+          </>
+        )}
+        {brand && <RecentFeedback brandId={brand.id} />}
+        <Widget title="Your plan" sub="What you've used"><PlanSummary /></Widget>
+        <Widget title="Email filter" sub="Last 7 days"><FilteredEmailsWidget /></Widget>
       </div>
-      <div className="two-col" style={{ marginTop: 24 }}>
-        <div>
-          <h3 style={{ marginBottom: 12 }}>Conversations per day{range === 0 && <span className="muted" style={{ fontWeight: 400 }}>, last 90 days</span>}</h3>
-          <VolumeChart data={volume} />
-        </div>
-        <div>
-          <h3 style={{ marginBottom: 12 }}>What customers ask about</h3>
-          {stats.topIntents.length === 0 ? <p className="muted">Topics appear once Luna has sorted a few conversations.</p> : (
-            <div className="stack" style={{ gap: 11 }}>
-              {stats.topIntents.map(({ intent, count }) => (
-                <div key={intent} className="bar-row">
-                  <span className="truncate" title={humanize(intent)}>{humanize(intent)}</span>
-                  <span className="bar-track"><i style={{ width: `${(count / topCount) * 100}%` }} /></span>
-                  <span className="num" style={{ textAlign: 'right' }}>{count}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {stats.confidencePct != null && <p className="small muted" style={{ marginTop: 18 }}>Luna's average confidence in her answers was {stats.confidencePct}%.</p>}
-        </div>
-      </div>
-    </Section>
+    </section>
   );
 }
 
-function RecentConversations({ tickets, emailConnected }) {
-  const recent = (tickets.data || []).slice(0, 6);
+function NeedsYou({ tickets, actions }) {
+  const items = [
+    ...(actions.data || []).map((a) => ({
+      key: `a${a.id}`, to: '/actions?view=approvals', at: a.created_at, tag: 'Approve', tone: 'info',
+      title: `${humanize(actionName(a))}${a.order_id ? ` for #${String(a.order_id).replace(/^#/, '')}` : ''}`, sub: a.customer_name || a.customer_email,
+    })),
+    ...escalatedOf(tickets).map((t) => {
+      const { level, reasonLabel } = urgencyOf(t);
+      const urgent = level === 'urgent';
+      return { key: t.id, to: `/tickets/${t.id}`, at: lastCustomerActivity(t), urgent, tag: urgent ? 'Urgent' : 'Reply', tone: urgent ? 'danger' : 'warning', title: customerName(t), sub: reasonLabel };
+    }),
+  ].sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0));
   return (
-    <Section title="Recent conversations" action={recent.length > 0 && <Link to="/tickets">View inbox</Link>}>
-      <div className="panel">
-        {!tickets.data ? (tickets.error ? <LoadError error={tickets.error} onRetry={tickets.refetch} retrying={tickets.isFetching} /> : <SkeletonRows rows={5} />)
-          : recent.length === 0 ? (
-            <Empty luna title="No conversations yet" action={!emailConnected && <Button variant="primary" to="/onboarding">Connect your email</Button>}>
-              {emailConnected ? 'New customer messages will show up here.' : 'Connect your support email so Luna can start answering customers.'}
-            </Empty>
-          ) : (
-            <div className="list">
-              {recent.map((t) => {
-                const { label, tone } = statusInfo(t.status);
-                return (
-                  <Link key={t.id} to={`/tickets/${t.id}`} className="list-row">
-                    <span className="grow">
-                      <span className="spread"><span className="list-title truncate">{customerName(t)}</span><span className="small muted num">{formatAge(lastCustomerActivity(t))}</span></span>
-                      <span className="spread"><span className="list-sub truncate">{t.subject || t.last_message || t.message || 'No preview'}</span><Status tone={tone}>{label}</Status></span>
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-      </div>
-    </Section>
+    <Widget title="Waiting for you" sub="Most urgent first" className="is-first-narrow" link={items.length > 5 && <Link to="/actions">View all {items.length}</Link>}>
+      {items.length ? <Rows items={items.slice(0, 5)} /> : <p className="muted">You're all caught up. Nothing is waiting for a decision.</p>}
+    </Widget>
   );
+}
+
+const Rows = ({ items }) => (
+  <div className="lines">
+    {items.map((i) => <Link key={i.key} to={i.to}><span className="grow"><span className="list-title truncate">{i.title}</span><span className="list-sub truncate">{[formatAge(i.at), i.sub].filter(Boolean).join(' · ')}</span></span><Tag tone={i.tone}>{i.tag}</Tag></Link>)}
+  </div>
+);
+
+function TopTopics({ summary }) {
+  const rows = summary.topics.slice(0, 5);
+  return (
+    <Widget title="Top questions" sub={rangeText(summary.days)} link={rows.length > 0 && <Link to="/results#topics">View all topics</Link>}>
+      {rows.length ? (
+        <div className="lines">
+          {rows.map((t) => <Link key={t.intent} to={inboxLink(summary.days, { intent: t.intent })}><span className="grow"><span className="list-title truncate">{humanize(t.intent)}</span><span className="list-sub">{t.luna} answered by Luna</span></span><strong className="num">{t.count}</strong></Link>)}
+        </div>
+      ) : <p className="muted">Topics appear once Luna has sorted a few conversations.</p>}
+    </Widget>
+  );
+}
+
+function Recent({ tickets }) {
+  const rows = (tickets.data || []).slice(0, 5).map((t) => {
+    const { label, tone } = statusInfo(t.status);
+    return { key: t.id, to: `/tickets/${t.id}`, at: lastCustomerActivity(t), title: t.subject || t.last_message || t.message || 'No subject', sub: customerName(t), tag: label, tone };
+  });
+  return <Widget title="Recent conversations" sub="Newest first" link={<Link to="/tickets">View inbox</Link>}><Rows items={rows} /></Widget>;
 }
 
 // Only real ratings customers left, never samples.
 function RecentFeedback({ brandId }) {
   const query = useBrandFeedback(brandId);
   const feedback = query.data?.feedback || [];
-  const withText = feedback.filter((f) => f.feedback_text);
-  const shown = [...withText, ...feedback.filter((f) => !f.feedback_text)].slice(0, 4);
-
+  const shown = [...feedback.filter((f) => f.feedback_text), ...feedback.filter((f) => !f.feedback_text)].slice(0, 4);
   return (
-    <Section title="What customers said" action={feedback.length > 0 && <Link to="/customer-voice">All feedback</Link>}>
-      <div className="panel">
-        {!query.data ? (query.error ? <LoadError error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={2} />)
-          : shown.length === 0 ? <div className="panel-pad muted">No ratings yet. They'll appear here once customers rate a conversation.</div>
-            : (
-              <div className="list">
-                {shown.map((f) => {
-                  const Icon = f.rating === 'positive' ? ThumbsUp : ThumbsDown;
-                  const body = (
-                    <>
-                      <Icon size={16} aria-label={f.rating === 'positive' ? 'Positive' : 'Negative'} color={f.rating === 'positive' ? 'var(--good-mark)' : 'var(--bad-mark)'} style={{ flexShrink: 0 }} />
-                      <span className="grow">{f.feedback_text ? `“${f.feedback_text}”` : <span className="muted">No comment left</span>}</span>
-                      <span className="small muted num">{formatAge(f.created_at)}</span>
-                    </>
-                  );
-                  return f.ticket_id ? <Link key={f.id} to={`/tickets/${f.ticket_id}`} className="list-row">{body}</Link> : <div key={f.id}>{body}</div>;
-                })}
-              </div>
-            )}
-      </div>
-    </Section>
+    <Widget title="What customers said" sub="From your survey" link={feedback.length > 0 && <Link to="/customer-voice">All feedback</Link>}>
+      {!query.data ? (query.error ? <LoadError error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={2} />)
+        : !shown.length ? <p className="muted">No ratings yet. They'll appear here once customers rate a conversation.</p>
+          : (
+            <div className="lines">
+              {shown.map((f) => {
+                const good = f.rating === 'positive';
+                const Icon = good ? ThumbsUp : ThumbsDown;
+                const body = <><Icon size={15} aria-label={good ? 'Positive' : 'Negative'} color={good ? 'var(--good-mark)' : 'var(--bad-mark)'} style={{ flexShrink: 0 }} /><span className="grow">{f.feedback_text ? `“${f.feedback_text}”` : <span className="muted">No comment left</span>}</span><span className="small muted num">{formatAge(f.created_at)}</span></>;
+                return f.ticket_id ? <Link key={f.id} to={`/tickets/${f.ticket_id}`}>{body}</Link> : <div key={f.id}>{body}</div>;
+              })}
+            </div>
+          )}
+    </Widget>
   );
 }

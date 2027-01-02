@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import api from '../api/services';
 import ApprovalCard from '../components/actions/ApprovalCard';
+import TypeIcon from '../components/actions/TypeIcon';
 import { bad, Button, Empty, LoadError, ok, Page, Result, Section, SkeletonRows, Status, Tabs, Tag, useConfirm } from '../components/ui';
 import { useActions, useApproveAction, useCompleteManualAction, useEscalations, useRejectAction } from '../hooks/useApi';
-import { actionLabel, decodeHtml, orderRef, outcomeText } from '../utils/actions';
+import { actionLabel, actionType, decodeHtml, orderRef, outcomeText } from '../utils/actions';
 import { buildEscalationBrief, classifyEscalationPriority } from '../utils/escalationTriage';
 import { formatAge, formatDateTime, plural } from '../utils/format';
 import { customerName, lastCustomerActivity } from '../utils/tickets';
@@ -24,16 +25,24 @@ export default function Actions() {
   const followUps = [...byStatus('failed'), ...byStatus('awaiting_manual_step')];
   const done = [...byStatus('executed'), ...byStatus('rejected')].sort((a, b) => new Date(finishedAt(b) || 0) - new Date(finishedAt(a) || 0));
 
-  const view = ['conversations', 'history'].includes(params.get('view')) ? params.get('view') : 'approvals';
+  // Opens on the list that has something in it. Decided once, so clearing the
+  // last approval never moves you to another tab.
+  const [opening, setOpening] = useState(null);
+  const ready = pending.data && escalations.data && !history.isPending;
+  useEffect(() => {
+    if (ready && !opening) setOpening(!pending.data.length && !followUps.length && escalations.data.length ? 'conversations' : 'approvals');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, opening]);
+  const view = ['approvals', 'conversations', 'history'].includes(params.get('view')) ? params.get('view') : opening || 'approvals';
   const count = (query, extra = 0) => (query.data ? query.data.length + extra : undefined);
   const shared = { setResult, confirm };
 
   return (
-    <Page title="Needs you" description="Decisions Luna won't make on her own, and conversations she handed over.">
+    <Page title="Needs you">
       <Tabs
         label="What needs you"
         value={view}
-        onChange={(id) => { setResult(null); setParams(id === 'approvals' ? {} : { view: id }, { replace: true }); }}
+        onChange={(id) => { setResult(null); setParams({ view: id }, { replace: true }); }}
         items={[
           { id: 'approvals', label: 'Approvals', count: count(pending, followUps.length) },
           { id: 'conversations', label: 'Conversations', count: count(escalations) },
@@ -114,7 +123,7 @@ function Approvals({ query, hasFollowUps, setResult, confirm }) {
   if (!query.data) return <div className="panel">{query.error ? <LoadError title="Approvals didn't load" error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={3} />}</div>;
   if (!actions.length) return <div className="panel"><Empty title={hasFollowUps ? 'No new requests' : 'Nothing to approve'}>When a customer asks for a refund, cancellation, address change or reship, Luna prepares it and waits for you here.</Empty></div>;
 
-  return (
+  const list = (
     <div className="panel">
       <BulkBar selection={selection} total={actions.length}>
         {selection.selected.length > 0 && <Button size="sm" variant="danger" loading={working} onClick={() => bulkReject(false)}>Reject selected</Button>}
@@ -123,6 +132,7 @@ function Approvals({ query, hasFollowUps, setResult, confirm }) {
       {actions.map((a) => <ApprovalCard key={a.id} action={a} selected={selection.has(a.id)} onSelect={() => selection.toggle(a.id)} onApprove={onApprove} onReject={onReject} />)}
     </div>
   );
+  return hasFollowUps ? <Section title="Waiting for your decision">{list}</Section> : list;
 }
 
 function BulkBar({ selection, total, children }) {
@@ -154,7 +164,8 @@ function FollowUps({ actions, setResult }) {
         {actions.map((a) => {
           const failed = a.status === 'failed';
           return (
-            <div key={a.id} className="is-wrap">
+            <div key={a.id} className={`is-wrap follow-up${failed ? ' is-failed' : ''}`}>
+              <TypeIcon type={actionType(a)} />
               <div className="grow">
                 <div className="row"><span className="list-title">{actionLabel(a)} {orderRef(a)}</span><Status tone={failed ? 'danger' : 'warning'}>{failed ? 'Failed in Shopify' : 'Waiting for you in Shopify'}</Status></div>
                 <div className="list-sub">{a.customer_name || a.customer_email}</div>
@@ -202,28 +213,32 @@ function Escalations({ query, setResult, confirm }) {
   if (!query.data) return <div className="panel">{query.error ? <LoadError title="Conversations didn't load" error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={4} />}</div>;
   if (!all.length) return <div className="panel"><Empty luna title="No conversations need you">Luna hands a conversation over when she isn't sure, or when a customer asks for a person.</Empty></div>;
 
+  const resolveAll = (
+    <div className="panel-foot small"><span className="grow muted">Already handled these somewhere else?</span><button type="button" className="link-btn" disabled={working} onClick={() => close(true)}>Resolve all {all.length}</button></div>
+  );
   return (
     <>
       {first.length > 0 && (
         <Section title="Answer these first">
           <div className="panel list">
             {first.map(({ ticket, level, reasonLabel, aiResponded }) => <EscalationRow key={ticket.id} ticket={ticket} tone={level === 'urgent' ? 'danger' : 'warning'} tag={level === 'urgent' ? 'Urgent' : 'Soon'} reason={`${reasonLabel}. ${aiResponded ? 'Luna has already replied.' : 'No reply sent yet.'}`} />)}
+            {others.length === 0 && resolveAll}
           </div>
         </Section>
       )}
-      <Section title={others.length === 0 ? undefined : first.length ? 'Everything else' : 'Handed over'}>
-        <div className="panel">
-          {others.length > 0 && (
+      {others.length > 0 && (
+        <Section title={first.length ? 'Everything else' : 'Handed over'}>
+          <div className="panel">
             <BulkBar selection={selection} total={others.length}>
               {selection.selected.length > 0 && <Button size="sm" loading={working} onClick={() => close(false)}>Mark resolved</Button>}
             </BulkBar>
-          )}
-          <div className="list">
-            {others.map(({ ticket, reasonLabel }) => <EscalationRow key={ticket.id} ticket={ticket} reason={reasonLabel} checkbox={<input type="checkbox" aria-label={`Select ${customerName(ticket)}`} checked={selection.has(ticket.id)} onChange={() => selection.toggle(ticket.id)} />} />)}
+            <div className="list">
+              {others.map(({ ticket, reasonLabel }) => <EscalationRow key={ticket.id} ticket={ticket} reason={reasonLabel} checkbox={<input type="checkbox" aria-label={`Select ${customerName(ticket)}`} checked={selection.has(ticket.id)} onChange={() => selection.toggle(ticket.id)} />} />)}
+            </div>
+            {resolveAll}
           </div>
-          <div className="panel-foot small"><span className="grow muted">Already handled these somewhere else?</span><button type="button" className="link-btn" disabled={working} onClick={() => close(true)}>Resolve all {all.length}</button></div>
-        </div>
-      </Section>
+        </Section>
+      )}
     </>
   );
 }
@@ -259,6 +274,7 @@ function History({ query, actions }) {
         const manual = a.execution_result?.manual_action_required;
         return (
           <div key={a.id}>
+            <TypeIcon type={actionType(a)} />
             <div className="grow">
               <div className="row"><span className="list-title">{actionLabel(a)} {orderRef(a)}</span><Status tone={rejected ? 'neutral' : manual ? 'warning' : 'success'}>{rejected ? 'Rejected' : manual ? 'Approved, a manual step remains' : 'Completed'}</Status></div>
               <div className="list-sub">{a.customer_name || a.customer_email}</div>

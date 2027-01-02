@@ -116,8 +116,8 @@ function Failures({ items }) {
       <summary>Recent failures in Shopify</summary>
       <ul className="bullets">
         {items.map((f, i) => <li key={i}><strong>{f.order_id ? `Order #${f.order_id}` : 'Order unknown'}</strong>: {f.category}. {f.reason} <span className="muted">{formatDateTime(f.occurred_at)}</span></li>)}
-        <li><Link to="/actions?view=history">See all activity</Link></li>
       </ul>
+      <Link className="small" to="/actions?view=history">See all activity</Link>
     </details>
   );
 }
