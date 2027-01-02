@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import client from '../../api/client';
 import { bad, Notice, ok, Result, Section } from '../../components/ui';
-import { useAiMode } from '../../hooks/useApi';
+import { useAiMode, useTickets } from '../../hooks/useApi';
+import { confidencePercent } from '../../utils/tickets';
 import { Loaded, useAccount } from './shared';
 
 const MODES = [
@@ -63,10 +64,14 @@ export default function LunaTab({ brand }) {
   );
 }
 
+const scoresOf = (tickets) => tickets.map(confidencePercent).filter((n) => n != null);
+const LEVELS = [70, 75, 80, 85, 90, 95];
+
 function Threshold({ initial }) {
   const queryClient = useQueryClient();
   const [value, setValue] = useState(initial);
   const [result, setResult] = useState(null);
+  const { data: scores } = useTickets({ select: scoresOf });
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   const change = (next) => {
@@ -85,9 +90,13 @@ function Threshold({ initial }) {
   };
   return (
     <div className="stack">
-      <div className="panel panel-pad row" style={{ gap: 18, flexWrap: 'nowrap' }}>
-        <input type="range" aria-label="How sure Luna must be" aria-valuetext={`${value}%`} min={70} max={95} step={5} value={value} onChange={(e) => change(Number(e.target.value))} style={{ flex: 1, minWidth: 0, accentColor: 'var(--accent)' }} />
-        <strong className="num" style={{ fontSize: 18 }}>{value}%</strong>
+      <div className="panel panel-pad threshold">
+        <strong className="num">{value}%</strong>
+        <div>
+          <input type="range" aria-label="How sure Luna must be" aria-valuetext={`${value}%`} min={70} max={95} step={5} value={value} onChange={(e) => change(Number(e.target.value))} />
+          <div className="threshold-scale small muted num" aria-hidden>{LEVELS.map((n) => <span key={n}>{n}%</span>)}</div>
+        </div>
+        {scores?.length > 0 && <p className="small">Luna was at least {value}% sure in <strong>{scores.filter((s) => s >= value).length} of {scores.length}</strong> conversations so far.</p>}
       </div>
       <Result value={result} onDismiss={() => setResult(null)} />
     </div>

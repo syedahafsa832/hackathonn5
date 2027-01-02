@@ -9,6 +9,9 @@ export const actionType = (action) => ALIASES[action.action_type] || action.acti
 const LABELS = { refund: 'Refund', cancel_order: 'Cancel order', change_address: 'Address change', reship: 'Reship', restore_order: 'Restore order' };
 export const EXECUTE_LABELS = { refund: 'Issue refund', cancel_order: 'Cancel in Shopify', change_address: 'Update address', reship: 'Arrange reship', restore_order: 'Restore in Shopify' };
 
+// What the merchant would do. 'refund' reads the same for a return.
+export const REQUEST_PLURALS = { refund: 'Refunds and returns', cancel_order: 'Cancellations', change_address: 'Address changes', reship: 'Reships', restore_order: 'Restored orders' };
+
 // A return is executed as a refund, but the customer asked for something
 // different and whoever approves it needs to see that.
 export function actionLabel(action) {

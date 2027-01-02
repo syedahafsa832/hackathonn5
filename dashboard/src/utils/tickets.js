@@ -43,12 +43,18 @@ export function humanize(value) {
 }
 
 const ACTIVE = ['open', 'processing', 'human_managing', 'escalated', 'auto_resolved_review', 'review_needed'];
-const DAY = 24 * 60 * 60 * 1000;
 
 // Luna answered = Luna's email was sent, even if a financial action on the
 // same conversation still went to a person.
 export const isAnsweredByLuna = (t) =>
   t.email_sent === true || ['auto_resolved', 'auto_resolved_review'].includes(t.status);
+
+/** Luna's confidence as 0 to 100. Older tickets stored it as a fraction. */
+export function confidencePercent(t) {
+  const v = t.confidence_score;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) return null;
+  return v <= 1 ? v * 100 : v;
+}
 
 function median(sorted) {
   if (!sorted.length) return null;
@@ -56,35 +62,25 @@ function median(sorted) {
   return Math.round(sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-// Percentages are null (not 0) when there is nothing to measure: "0%" and
-// "no data yet" are different facts. `days` limits to conversations created
-// in that window; omit it for all time.
-export function computeTicketStats(allTickets, days) {
-  const since = days ? Date.now() - days * DAY : null;
-  const tickets = since
-    ? allTickets.filter((t) => t.created_at && new Date(t.created_at).getTime() >= since)
-    : allTickets;
-  const answered = tickets.filter(isAnsweredByLuna);
-
-  // Median, not mean: a provider outage that recovers hours later would
-  // otherwise let one or two outliers define the number.
-  const replySeconds = answered
-    .filter((t) => t.first_response_at && t.created_at)
+// Median, not mean: a provider outage that recovers hours later would
+// otherwise let one or two outliers define the number.
+export function medianReplySeconds(tickets) {
+  return median(tickets
+    .filter((t) => isAnsweredByLuna(t) && t.first_response_at && t.created_at)
     .map((t) => (new Date(t.first_response_at) - new Date(t.created_at)) / 1000)
     .filter((s) => Number.isFinite(s) && s >= 0)
-    .sort((a, b) => a - b);
+    .sort((a, b) => a - b));
+}
+
+// Percentages are null (not 0) when there is nothing to measure: "0%" and
+// "no data yet" are different facts.
+export function computeTicketStats(tickets) {
+  const answered = tickets.filter(isAnsweredByLuna);
 
   // Out of customers who answered. Counting silence as unhappy would mislead.
   const surveyed = tickets.filter((t) => t.csat_sent && (t.csat_response || '').trim());
   const happy = surveyed.filter((t) => t.csat_response.toUpperCase().trim() === 'YES');
-  const scored = tickets
-    .map((t) => t.confidence_score)
-    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100);
-
-  const intents = {};
-  tickets.forEach((t) => {
-    if (t.intent && t.intent !== 'unknown') intents[t.intent] = (intents[t.intent] || 0) + 1;
-  });
+  const scored = tickets.map(confidencePercent).filter((v) => v != null);
 
   return {
     total: tickets.length,
@@ -93,31 +89,9 @@ export function computeTicketStats(allTickets, days) {
     resolved: tickets.filter((t) => CLOSED.includes(t.status)).length,
     answered: answered.length,
     answeredPct: tickets.length ? Math.round((answered.length / tickets.length) * 100) : null,
-    medianReplySeconds: median(replySeconds),
+    medianReplySeconds: medianReplySeconds(tickets),
     surveyed: surveyed.length,
     csatPct: surveyed.length ? Math.round((happy.length / surveyed.length) * 100) : null,
     confidencePct: scored.length ? Math.round(scored.reduce((a, b) => a + b, 0) / scored.length) : null,
-    topIntents: Object.entries(intents)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([intent, count]) => ({ intent, count })),
   };
-}
-
-// Conversations per local calendar day, oldest first.
-export function dailyVolume(tickets, days) {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
-  const buckets = Array.from({ length: days }, (_, i) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + i);
-    return { date, luna: 0, other: 0 };
-  });
-  const index = new Map(buckets.map((b, i) => [b.date.toDateString(), i]));
-  tickets.forEach((t) => {
-    const i = t.created_at ? index.get(new Date(t.created_at).toDateString()) : undefined;
-    if (i !== undefined) buckets[i][isAnsweredByLuna(t) ? 'luna' : 'other'] += 1;
-  });
-  return buckets;
 }

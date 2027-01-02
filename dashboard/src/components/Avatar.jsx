@@ -5,6 +5,13 @@ function initialsFor(name, email) {
   return source.slice(0, 2).toUpperCase();
 }
 
+// Quiet tints that keep people apart in a list. The same person always gets the same one.
+const TINTS = [['#DDF1F4', '#0B4A55'], ['#F4EEDF', '#6B5420'], ['#E6EBF5', '#334E8C'], ['#E8EDEE', '#3F555C']];
+const tintFor = (key) => TINTS[[...String(key || '')].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+
+/** Luna, next to what she wrote. */
+export const LunaAvatar = ({ size = 28 }) => <span className="avatar-luna" style={{ width: size, height: size }} aria-hidden />;
+
 /**
  * Avatar with an image if avatarUrl is set, otherwise initials.
  */
@@ -18,16 +25,6 @@ export default function Avatar({ name, email, avatarUrl, size = 32 }) {
       />
     );
   }
-  return (
-    <div
-      title={name || email}
-      style={{
-        width: size, height: size, borderRadius: '50%', flexShrink: 0,
-        background: '#E3E8ED', color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontWeight: 600, fontSize: Math.round(size * 0.4), letterSpacing: '-0.02em',
-      }}
-    >
-      {initialsFor(name, email)}
-    </div>
-  );
+  const [background, color] = tintFor(email || name);
+  return <span className="avatar" title={name || email} style={{ width: size, height: size, fontSize: Math.round(size * 0.38), background, color }}>{initialsFor(name, email)}</span>;
 }
