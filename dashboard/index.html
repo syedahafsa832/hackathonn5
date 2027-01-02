@@ -5,13 +5,52 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Resolv: AI Support Employee</title>
+    <meta name="theme-color" content="#ffffff" />
+    <title>tResolv</title>
+    <script>
+      // The backend sleeps when idle and can take ~30s to wake. Ping it before
+      // anything else downloads so it starts while the app is still loading.
+      (function () {
+        var base = '%VITE_API_BASE_URL%';
+        if (base.charAt(0) === '%') base = 'https://backend.tresolv.online';
+        window.__tresolvWake = fetch(base + '/health', { cache: 'no-store' })
+          .then(function (r) { return r.ok; }, function () { return false; });
+        // Choose the placeholder that matches where this visit will land.
+        var signedOutPage = /^\/(login|signup|accept-invite|auth|forgot-password|reset-password|pay|onboarding)/.test(location.pathname);
+        try {
+          if (!signedOutPage && localStorage.getItem('resolv_token')) document.documentElement.className = 'boot-app';
+        } catch (e) { /* storage blocked: fall back to the plain placeholder */ }
+      })();
+    </script>
+    <style>
+      .boot { display: flex; height: 100vh; background: #fff; font: 600 17px/1 Geist, -apple-system, 'Segoe UI', sans-serif; color: #0f172a; letter-spacing: -.02em }
+      .boot b { color: #06b6d4; font-weight: 600 }
+      .boot i { display: block; border-radius: 4px; background: #eef1f4; animation: boot 1.4s ease-in-out infinite alternate }
+      .boot-side, .boot-main { display: none }
+      .boot-mark { margin: auto }
+      .boot-app .boot-mark { display: none }
+      .boot-app .boot-main { display: block; flex: 1; max-width: 1120px; margin: 0 auto; padding: 32px }
+      .boot-side { width: 232px; padding: 20px 16px; background: #f8f9fa; border-right: 1px solid #e6e8eb }
+      .boot-side i { height: 12px; margin: 22px 0 0 }
+      .boot-main i { height: 64px; margin-bottom: 12px }
+      .boot-main i:first-child { height: 24px; width: 180px; margin-bottom: 28px }
+      @media (min-width: 861px) { .boot-app .boot-side { display: block } }
+      @media (prefers-reduced-motion: reduce) { .boot i { animation: none } }
+      @keyframes boot { to { opacity: .55 } }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&display=swap" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&display=swap" /></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status" aria-label="Loading tResolv">
+        <div class="boot-side"><b>t</b>Resolv<i></i><i style="width:70%"></i><i style="width:80%"></i><i style="width:60%"></i></div>
+        <div class="boot-main"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="boot-mark"><b>t</b>Resolv</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -3,85 +3,16 @@ import client from './client';
 const api = {
   // --- TICKETS / CONVERSATIONS ---
 
-  getConversations: async (params = {}) => {
-    const query = {};
-    if (params.status && params.status !== 'active') query.status = params.status;
-    if (params.store_id) query.store_id = params.store_id;
-    // Let request failures propagate as real errors instead of swallowing them
-    // into an empty array — React Query then keeps the last good list on screen
-    // and exposes `error` separately, rather than the UI reading "no conversations".
-    const res = await client.get('/api/tickets', { params: query });
-    const data = res.data;
-    return Array.isArray(data) ? data : data?.tickets || [];
+  // Request failures propagate everywhere in this file rather than turning into
+  // empty lists: an outage must never look like "nothing here".
+  getTickets: async () => {
+    const res = await client.get('/api/tickets');
+    return Array.isArray(res.data) ? res.data : res.data?.tickets || [];
   },
 
   getTicket: async (id) => {
     const res = await client.get(`/api/tickets/${id}`);
     return res.data;
-  },
-
-  // Returns messages array from ticket — always shows the full conversation.
-  // Sources merged in priority order:
-  //   1. ticket.messages JSONB array (primary, written by poller + processor + send-reply)
-  //   2. ticket.ai_reply / ticket.ai_draft (flat fields, written by older code paths)
-  //   3. ticket.message (flat customer body, fallback for very old tickets)
-  getConversationMessages: async (id) => {
-    const res = await client.get(`/api/tickets/${id}`).catch(() => ({ data: null }));
-    const ticket = res.data;
-    if (!ticket) return [];
-
-    // Parse messages — may come back as a JSON string or already an array
-    let msgs = ticket.messages || [];
-    if (typeof msgs === 'string') {
-      try { msgs = JSON.parse(msgs); } catch { msgs = []; }
-    }
-
-    // Build the thread from the messages array
-    const thread = msgs.map(m => ({
-      ...m,
-      role: m.direction === 'inbound' ? 'user' : m.role || 'ai',
-      content: m.body || m.content || '',
-      isDraft: m.direction === 'draft',
-    }));
-
-    // If the messages array has no inbound customer message (old tickets),
-    // prepend from ticket.message flat field
-    const hasInbound = thread.some(m => m.role === 'user');
-    if (!hasInbound) {
-      const customerBody = ticket.message || ticket.content || ticket.body || ticket.email_body;
-      if (customerBody) {
-        thread.unshift({ role: 'user', content: customerBody, created_at: ticket.created_at });
-      }
-    }
-
-    // If the messages array has no AI/outbound message (older tickets where ai_reply
-    // was stored as a flat field but never appended to the messages array), append it.
-    // Backend-appended entries are tagged role="assistant" (see message_processor.py /
-    // v2_tickets.py respond_to_ticket), never "ai" — checking only "ai" here made this
-    // always true-negative, so this fallback fired on every ticket and duplicated the
-    // reply that was already in `messages[]`.
-    const hasAiMessage = thread.some(m => m.role === 'ai' || m.role === 'assistant');
-    if (!hasAiMessage) {
-      const aiText = ticket.ai_reply || ticket.ai_draft || ticket.ai_response;
-      if (aiText) {
-        thread.push({
-          role: 'ai',
-          content: aiText,
-          created_at: ticket.updated_at,
-          isDraft: !ticket.ai_reply,
-        });
-      }
-    }
-
-    // Safety-net dedup: collapse consecutive messages with the same role+content.
-    // Backend persistence should already guarantee one write per AI reply, but
-    // this protects replay rendering even if a duplicate ever slips through.
-    const deduped = thread.filter((m, i) => {
-      const prev = thread[i - 1];
-      return !prev || prev.role !== m.role || prev.content !== m.content;
-    });
-
-    return deduped;
   },
 
   updateTicket: async (id, updates) => {
@@ -104,13 +35,6 @@ const api = {
     return res.data;
   },
 
-  getEscalations: async () => {
-    const res = await client.get('/api/tickets', { params: { status: 'escalated' } }).catch(() => ({ data: [] }));
-    const data = res.data;
-    return Array.isArray(data) ? data : data?.tickets || [];
-  },
-
-  markAsRead: async (_id) => ({ success: true }),
   takeoverConversation: async (id) => {
     const res = await client.post(`/api/tickets/${id}/takeover`, {});
     return res.data;
@@ -129,7 +53,7 @@ const api = {
   getActions: async (params = {}) => {
     // v1 endpoint uses tenant_id isolation (correct for this auth system)
     const path = params.status === 'pending' ? '/api/v1/actions/pending' : '/api/v1/actions/history';
-    const res = await client.get(path).catch(() => ({ data: [] }));
+    const res = await client.get(path);
     const data = res.data;
     return Array.isArray(data) ? data : data?.actions || [];
   },
@@ -174,13 +98,13 @@ const api = {
   getBrandFeedback: async (brandId, rating) => {
     if (!brandId) return { feedback: [], summary: null };
     const params = rating ? { rating } : {};
-    const res = await client.get(`/api/v2/brands/${brandId}/feedback`, { params }).catch(() => ({ data: { feedback: [], summary: null } }));
+    const res = await client.get(`/api/v2/brands/${brandId}/feedback`, { params });
     return res.data || { feedback: [], summary: null };
   },
 
   getBrandAnalytics: async (brandId) => {
     if (!brandId) return null;
-    const res = await client.get(`/api/v2/brands/${brandId}/analytics`).catch(() => ({ data: null }));
+    const res = await client.get(`/api/v2/brands/${brandId}/analytics`);
     return res.data;
   },
 
@@ -213,7 +137,7 @@ const api = {
   // and existing Autopilot readiness. See GET /brands/{id}/training-readiness.
   getTrainingReadiness: async (brandId) => {
     if (!brandId) return null;
-    const res = await client.get(`/api/v2/brands/${brandId}/training-readiness`).catch(() => ({ data: null }));
+    const res = await client.get(`/api/v2/brands/${brandId}/training-readiness`);
     return res.data;
   },
 
@@ -262,7 +186,7 @@ const api = {
   // --- REVIEW LUNA'S WORK ---
 
   getReviewQueue: async (params = {}) => {
-    const res = await client.get('/api/tickets/review/queue', { params }).catch(() => ({ data: { items: [], count: 0 } }));
+    const res = await client.get('/api/tickets/review/queue', { params });
     return res.data || { items: [], count: 0 };
   },
 
@@ -273,111 +197,8 @@ const api = {
 
   // --- CANNED RESPONSES ---
   getCannedResponses: async () => {
-    const res = await client.get('/api/v1/canned-responses').catch(() => ({ data: { items: [] } }));
+    const res = await client.get('/api/v1/canned-responses');
     return res.data?.items || [];
-  },
-
-  getBrands: async () => {
-    const res = await client.get('/api/brands').catch(() => ({ data: [] }));
-    const data = res.data;
-    return Array.isArray(data) ? data : data?.brands || [];
-  },
-
-  // --- STATS ---
-
-  getStats: async () => {
-    // Previously .catch()'d both requests into empty arrays, so a transient
-    // network/backend failure (cold start, 502/503) rendered as confident
-    // "0" stats indistinguishable from a real empty account, instead of
-    // React Query's error state — same anti-pattern already fixed in
-    // getConversations() above. Let failures propagate; React Query retries
-    // automatically and exposes isError/error so the UI can tell the two
-    // apart instead of silently lying with zeros.
-    const [ticketsRes, actionsRes] = await Promise.all([
-      client.get('/api/tickets'),
-      client.get('/api/v1/actions/pending'),
-    ]);
-    const tickets = Array.isArray(ticketsRes.data) ? ticketsRes.data : ticketsRes.data?.tickets || [];
-    const pendingActions = Array.isArray(actionsRes.data) ? actionsRes.data : actionsRes.data?.actions || [];
-    const active = tickets.filter(t => ['open', 'processing', 'human_managing', 'escalated', 'auto_resolved_review', 'review_needed'].includes(t.status) || !t.status);
-    // AI Responded = AI sent the email (regardless of escalation for financial actions)
-    const aiHandled = tickets.filter(t =>
-      t.email_sent === true ||
-      ['auto_resolved', 'auto_resolved_review'].includes(t.status)
-    );
-    // null (not 0) when there's no data at all — a real 0% and "no tickets yet"
-    // are different facts, and every other percentage stat below already uses
-    // null for "not enough data" so the '—' rendering is consistent across cards.
-    const aiHandledPct = tickets.length > 0 ? Math.round((aiHandled.length / tickets.length) * 100) : null;
-    return {
-      activeConversations: active.length,
-      totalConversations: tickets.length,
-      escalatedChats: tickets.filter(t => t.status === 'escalated').length,
-      pendingApprovals: pendingActions.length,
-      aiHandledPct,
-      // Resolved: ticket lifecycle actually reached a close, not just "AI sent a reply".
-      resolvedCount: tickets.filter(t => ['resolved', 'closed'].includes(t.status)).length,
-      // Median time from ticket creation to Luna's first AUTO-SENT reply,
-      // over tickets actually created in the last 7 days — matching what
-      // the card's own "(7d)" subtitle claims (previously this pulled from
-      // `tickets`, which is every ticket ever, all-time - the label was
-      // simply false).
-      //
-      // Median, not mean: first_response_at is only ever set at the moment
-      // _send_email_with_logging() actually sends an AI auto-reply (see
-      // message_processor.py STAGE 10) - a ticket held for human review
-      // never sets it, so this is already AI-reply-only by construction.
-      // But a provider outage recovered later by ProviderRetryWorker can
-      // leave a genuine multi-hour gap on a small number of tickets; a
-      // mean lets a couple of those outliers dominate the whole card (this
-      // is exactly how "459m 38s" happened), while the median reports what
-      // a typical customer actually experiences. `aiHandled` (defined
-      // above) adds an explicit belt-and-suspenders status filter on top
-      // of the first_response_at guarantee.
-      avgResponseSeconds: (() => {
-        const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        const responded = aiHandled
-          .filter(t => t.first_response_at && t.created_at && new Date(t.created_at).getTime() >= sevenDaysAgo)
-          .map(t => (new Date(t.first_response_at) - new Date(t.created_at)) / 1000)
-          .filter(seconds => Number.isFinite(seconds) && seconds >= 0)
-          .sort((a, b) => a - b);
-        if (responded.length === 0) return null;
-        const mid = Math.floor(responded.length / 2);
-        return Math.round(
-          responded.length % 2 === 0 ? (responded[mid - 1] + responded[mid]) / 2 : responded[mid]
-        );
-      })(),
-      // CSAT: % of YES responses out of all surveyed tickets
-      csatPct: (() => {
-        const surveyed = tickets.filter(t => t.csat_sent);
-        const positive = surveyed.filter(t => (t.csat_response || '').toUpperCase().trim() === 'YES');
-        return surveyed.length > 0 ? Math.round((positive.length / surveyed.length) * 100) : null;
-      })(),
-      // Avg AI confidence — from ai_result.confidence_score already stored per
-      // ticket. Clamped to the valid 0-100 range: a malformed value (negative,
-      // >100, NaN) would otherwise silently skew the average with no error.
-      avgConfidencePct: (() => {
-        const scored = tickets
-          .map(t => t.confidence_score)
-          .filter(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100);
-        return scored.length > 0
-          ? Math.round(scored.reduce((sum, v) => sum + v, 0) / scored.length)
-          : null;
-      })(),
-      // Top customer intents — from ai_result.intent already stored per ticket.
-      // Not a new signal: same field Tickets.jsx/TicketDetail.jsx already display per-ticket.
-      topIntents: (() => {
-        const counts = {};
-        tickets.forEach(t => {
-          if (!t.intent || t.intent === 'unknown') return;
-          counts[t.intent] = (counts[t.intent] || 0) + 1;
-        });
-        return Object.entries(counts)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 5)
-          .map(([intent, count]) => ({ intent, count }));
-      })(),
-    };
   },
 
   // --- PLATFORM ADMIN ---

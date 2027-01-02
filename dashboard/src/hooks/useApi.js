@@ -6,76 +6,39 @@ import client from '../api/client';
  * Hook for fetching a single ticket by ID (direct fetch, not filtered by status)
  */
 export function useTicket(id) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ['ticket', id],
     queryFn: () => api.getTicket(id),
     enabled: !!id,
-    retry: 2,
-    retryDelay: 1500,
-    // Poll while a ticket detail view is open so the reply thread updates
-    // live — this used to be useMessages' job, but that hook re-fetched and
-    // re-normalized the exact same /api/tickets/:id payload useTicket already
-    // fetches. Polling here instead of running both queries in parallel.
-    refetchInterval: 5000,
+    // Opening from the inbox shows the row we already have while the full
+    // conversation loads.
+    placeholderData: () => queryClient.getQueryData(['tickets'])?.find((t) => t.id === id),
+    // Keep the open conversation live, faster while Luna is working on it.
+    refetchInterval: (query) => (query.state.data?.status === 'processing' ? 4000 : 10_000),
   });
 }
 
 /**
- * Hook for fetching conversation list
+ * Every ticket, fetched once and shared. The inbox, dashboard, sidebar counts
+ * and escalation queue all derive from this single request; they used to poll
+ * the same endpoint three separate ways.
  */
-export function useConversations(status = 'active', storeId = null) {
+export function useTickets(options = {}) {
   return useQuery({
-    queryKey: ['conversations', status, storeId],
-    queryFn: () => api.getConversations({ status, store_id: storeId }),
-    refetchInterval: 10000,
+    queryKey: ['tickets'],
+    queryFn: api.getTickets,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true,
+    ...options,
   });
 }
 
-/**
- * Hook for fetching a single conversation's messages
- */
-export function useMessages(id) {
-  return useQuery({
-    queryKey: ['messages', id],
-    queryFn: () => api.getConversationMessages(id),
-    enabled: !!id,
-    refetchInterval: 5000,
-  });
-}
+const selectEscalated = (tickets) => tickets.filter((t) => t.status === 'escalated');
 
-/**
- * Hook for escalated conversations
- */
 export function useEscalations() {
-  return useQuery({
-    queryKey: ['conversations', 'escalated'],
-    queryFn: () => api.getEscalations(),
-    refetchInterval: 15000,
-  });
-}
-
-/**
- * Hook for dashboard statistics
- */
-export function useStats(channel = null) {
-  return useQuery({
-    queryKey: ['stats', channel],
-    queryFn: () => api.getStats({ channel }),
-    refetchInterval: 15000,
-  });
-}
-
-/**
- * Mutation for marking a conversation as read
- */
-export function useMarkRead() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id) => api.markAsRead(id),
-    onSuccess: (_, id) => {
-      queryClient.invalidateQueries(['conversations']);
-    },
-  });
+  return useTickets({ select: selectEscalated });
 }
 
 /**
@@ -86,12 +49,11 @@ export function useTakeover() {
   return useMutation({
     mutationFn: (id) => api.takeoverConversation(id),
     onSuccess: (_, id) => {
-      queryClient.invalidateQueries(['conversations']);
-      queryClient.invalidateQueries(['messages', id]);
+      queryClient.invalidateQueries({ queryKey: ['tickets'] });
       // TicketDetail's reply box is gated on ticket.handler from this query —
       // without invalidating it, the box stayed disabled until the next
       // 5s poll instead of updating the moment takeover succeeded.
-      queryClient.invalidateQueries(['ticket', id]);
+      queryClient.invalidateQueries({ queryKey: ['ticket', id] });
     },
   });
 }
@@ -104,9 +66,8 @@ export function useRelease() {
   return useMutation({
     mutationFn: (id) => api.releaseConversation(id),
     onSuccess: (_, id) => {
-      queryClient.invalidateQueries(['conversations']);
-      queryClient.invalidateQueries(['messages', id]);
-      queryClient.invalidateQueries(['ticket', id]);
+      queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      queryClient.invalidateQueries({ queryKey: ['ticket', id] });
     },
   });
 }
@@ -118,7 +79,8 @@ export function useActions(status = 'pending') {
   return useQuery({
     queryKey: ['actions', status],
     queryFn: () => api.getActions({ status }),
-    refetchInterval: 15000,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
   });
 }
 
@@ -159,7 +121,7 @@ export function useEnableCancellationAutopilot() {
   return useMutation({
     mutationFn: (brandId) => api.enableCancellationAutopilot(brandId),
     onSettled: () => {
-      queryClient.invalidateQueries(['brand-analytics']);
+      queryClient.invalidateQueries({ queryKey: ['brand-analytics'] });
     },
   });
 }
@@ -169,7 +131,7 @@ export function useDisableCancellationAutopilot() {
   return useMutation({
     mutationFn: (brandId) => api.disableCancellationAutopilot(brandId),
     onSettled: () => {
-      queryClient.invalidateQueries(['brand-analytics']);
+      queryClient.invalidateQueries({ queryKey: ['brand-analytics'] });
     },
   });
 }
@@ -183,7 +145,7 @@ export function useEnableRefundAutopilot() {
   return useMutation({
     mutationFn: (brandId) => api.enableRefundAutopilot(brandId),
     onSettled: () => {
-      queryClient.invalidateQueries(['brand-analytics']);
+      queryClient.invalidateQueries({ queryKey: ['brand-analytics'] });
     },
   });
 }
@@ -193,7 +155,7 @@ export function useDisableRefundAutopilot() {
   return useMutation({
     mutationFn: (brandId) => api.disableRefundAutopilot(brandId),
     onSettled: () => {
-      queryClient.invalidateQueries(['brand-analytics']);
+      queryClient.invalidateQueries({ queryKey: ['brand-analytics'] });
     },
   });
 }
@@ -227,7 +189,7 @@ export function useCreateEmailAutomation(brandId) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) => api.createEmailAutomation(brandId, payload),
-    onSuccess: () => queryClient.invalidateQueries(['email-automations', brandId]),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['email-automations', brandId] }),
   });
 }
 
@@ -235,7 +197,7 @@ export function useUpdateEmailAutomation(brandId) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ automationId, payload }) => api.updateEmailAutomation(brandId, automationId, payload),
-    onSuccess: () => queryClient.invalidateQueries(['email-automations', brandId]),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['email-automations', brandId] }),
   });
 }
 
@@ -252,7 +214,7 @@ export function useSendPendingEmail(brandId) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (pendingId) => api.sendPendingEmail(brandId, pendingId),
-    onSuccess: () => queryClient.invalidateQueries(['email-automations-pending', brandId]),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['email-automations-pending', brandId] }),
   });
 }
 
@@ -260,7 +222,7 @@ export function useDismissPendingEmail(brandId) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (pendingId) => api.dismissPendingEmail(brandId, pendingId),
-    onSuccess: () => queryClient.invalidateQueries(['email-automations-pending', brandId]),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['email-automations-pending', brandId] }),
   });
 }
 
@@ -315,8 +277,8 @@ export function useSubmitTicketReview() {
     // filter no longer matches this item's new status should still drop
     // it eventually) - just no longer what the visible update waits on.
     onSettled: () => {
-      queryClient.invalidateQueries(['review-queue']);
-      queryClient.invalidateQueries(['training-readiness']);
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
+      queryClient.invalidateQueries({ queryKey: ['training-readiness'] });
     },
   });
 }
@@ -339,7 +301,7 @@ export function useApproveAction() {
     // resolved it — the next click would just fail again with no visible
     // change until a manual page refresh.
     onSettled: () => {
-      queryClient.invalidateQueries(['actions']);
+      queryClient.invalidateQueries({ queryKey: ['actions'] });
     },
   });
 }
@@ -353,7 +315,7 @@ export function useCompleteManualAction() {
   return useMutation({
     mutationFn: (id) => api.completeManualAction(id),
     onSettled: () => {
-      queryClient.invalidateQueries(['actions']);
+      queryClient.invalidateQueries({ queryKey: ['actions'] });
     },
   });
 }
@@ -373,7 +335,7 @@ export function useRejectAction() {
     // came back — two round trips before any feedback. Pull the card out of
     // the pending list immediately; roll back if the request actually fails.
     onMutate: async ({ id }) => {
-      await queryClient.cancelQueries(['actions', 'pending']);
+      await queryClient.cancelQueries({ queryKey: ['actions', 'pending'] });
       const previous = queryClient.getQueryData(['actions', 'pending']);
       queryClient.setQueryData(['actions', 'pending'], (old = []) => old.filter(a => a.id !== id));
       return { previous };
@@ -384,21 +346,7 @@ export function useRejectAction() {
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries(['actions']);
-    },
-  });
-}
-
-/**
- * Mutation to cancel an order directly from a ticket
- */
-export function useCancelOrder() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id) => api.cancelOrder(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries(['conversations']);
-      queryClient.invalidateQueries(['actions']);
+      queryClient.invalidateQueries({ queryKey: ['actions'] });
     },
   });
 }
@@ -410,10 +358,11 @@ export function useQuarantineCount() {
   return useQuery({
     queryKey: ['quarantine', 'count'],
     queryFn: async () => {
-      const res = await client.get('/api/v1/quarantine').catch(() => ({ data: { pending: 0 } }));
+      const res = await client.get('/api/v1/quarantine');
       return res.data?.pending || 0;
     },
-    refetchInterval: 15000,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 
@@ -425,7 +374,8 @@ export function useSendMessage() {
   return useMutation({
     mutationFn: ({ id, text }) => api.sendAdminMessage(id, text),
     onSuccess: (_, { id }) => {
-      queryClient.invalidateQueries(['messages', id]);
+      queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      return queryClient.invalidateQueries({ queryKey: ['ticket', id] });
     },
   });
 }
@@ -440,5 +390,40 @@ export function useMe() {
     queryFn: () => api.getMe(),
     staleTime: 5 * 60 * 1000,
     retry: 1,
+  });
+}
+
+/**
+ * Plan, trial and usage summary. Shared by the sidebar, dashboard and billing.
+ */
+export function useUsage() {
+  return useQuery({
+    queryKey: ['usage'],
+    queryFn: async () => (await client.get('/api/v1/settings/usage')).data,
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * Whether Luna is paused, supervised or on autopilot for this store. Always
+ * asks with an explicit store id; `data` undefined means "not known yet" and
+ * must never be shown as paused.
+ */
+export function useAiMode(brandId) {
+  return useQuery({
+    queryKey: ['ai-mode', brandId],
+    queryFn: async () => (await client.get('/api/ai-mode', { params: { store_id: brandId } })).data?.mode || null,
+    enabled: !!brandId,
+    staleTime: 60_000,
+  });
+}
+
+/** Knowledge base sources of every type (uploaded, pasted or from Shopify). */
+export function useKnowledgeSources(brandId) {
+  return useQuery({
+    queryKey: ['knowledge', brandId],
+    queryFn: async () => (await client.get(`/api/v2/brands/${brandId}/knowledge/sources`)).data?.sources || [],
+    enabled: !!brandId,
+    staleTime: 30_000,
   });
 }

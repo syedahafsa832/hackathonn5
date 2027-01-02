@@ -1,81 +1,122 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
-import Login from './pages/Login';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-import Dashboard from './pages/Dashboard';
-import CustomerVoice from './pages/CustomerVoice';
-import Automation from './pages/Automation';
-import Training from './pages/Training';
-import ReviewQueue from './pages/ReviewQueue';
-import Tickets from './pages/Tickets';
-import TicketDetail from './pages/TicketDetail';
-import Actions from './pages/Actions';
-import Brands from './pages/Brands';
-import Settings from './pages/Settings';
-import Signup from './pages/Signup';
-import AcceptInvite from './pages/AcceptInvite';
-import GoogleAuthCallback from './pages/GoogleAuthCallback';
-import Onboarding from './pages/Onboarding';
-import QuarantineQueue from './pages/QuarantineQueue';
-import Admin from './pages/Admin';
-import Profile from './pages/Profile';
-import Upgrade from './pages/Upgrade';
-import Pay from './pages/Pay';
-import Sandbox from './pages/Sandbox';
+import ConnectionBanner from './components/ConnectionBanner';
+import { Button, Empty, SkeletonRows, Wordmark } from './components/ui';
 
-function ProtectedRoute({ children }) {
-  const token = localStorage.getItem('resolv_token');
+// Each page is its own download, so the first screen doesn't wait for all of them.
+const importDashboard = () => import('./pages/Dashboard');
+const importInbox = () => import('./pages/Inbox');
+const importActions = () => import('./pages/Actions');
+const Dashboard = lazy(importDashboard);
+const Inbox = lazy(importInbox);
+const Actions = lazy(importActions);
+const Login = lazy(() => import('./pages/Login'));
+const Signup = lazy(() => import('./pages/Signup'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const AcceptInvite = lazy(() => import('./pages/AcceptInvite'));
+const GoogleAuthCallback = lazy(() => import('./pages/GoogleAuthCallback'));
+const Onboarding = lazy(() => import('./pages/Onboarding'));
+const CustomerVoice = lazy(() => import('./pages/CustomerVoice'));
+const Automation = lazy(() => import('./pages/Automation'));
+const Training = lazy(() => import('./pages/Training'));
+const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
+const QuarantineQueue = lazy(() => import('./pages/QuarantineQueue'));
+const Brands = lazy(() => import('./pages/Brands'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Admin = lazy(() => import('./pages/Admin'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Upgrade = lazy(() => import('./pages/Upgrade'));
+const Pay = lazy(() => import('./pages/Pay'));
+const Sandbox = lazy(() => import('./pages/Sandbox'));
+
+function PageSkeleton() {
+  return (
+    <div className="page" aria-busy="true">
+      <div className="skeleton" style={{ height: 24, width: 180, marginBottom: 28 }} />
+      <div className="panel"><SkeletonRows rows={6} /></div>
+    </div>
+  );
+}
+
+function AppShell() {
   const location = useLocation();
-  if (!token) {
+  useEffect(() => {
+    // Fetch the most-used pages once the first one has settled.
+    const timer = setTimeout(() => { [importDashboard, importInbox, importActions].forEach((load) => load().catch(() => {})); }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!localStorage.getItem('resolv_token')) {
     // Someone arriving to subscribe: bring them back after signing in.
     if (location.pathname === '/upgrade') localStorage.setItem('after_auth', '/upgrade');
     return <Navigate to="/login" replace />;
   }
   return (
     <Layout>
-      {/* key resets the boundary when navigating to a different page/ticket
-          instead of getting stuck showing a stale error */}
-      <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>
+      {/* Keyed by section so a crash on one page clears when you go to another. */}
+      <ErrorBoundary key={location.pathname.split('/')[1]}>
+        <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
+      </ErrorBoundary>
     </Layout>
   );
 }
 
-function OnboardingRoute({ children }) {
-  const token = localStorage.getItem('resolv_token');
-  if (!token) return <Navigate to="/login" replace />;
-  return children;
+function SignedOutShell() {
+  return (
+    <ErrorBoundary>
+      <ConnectionBanner />
+      <Suspense fallback={<div className="auth" aria-busy="true"><Wordmark /></div>}><Outlet /></Suspense>
+    </ErrorBoundary>
+  );
 }
+
+function OnboardingRoute() {
+  return localStorage.getItem('resolv_token') ? <Onboarding /> : <Navigate to="/login" replace />;
+}
+
+const NotFound = () => (
+  <div className="page">
+    <Empty luna title="This page doesn't exist" action={<Button variant="primary" to="/dashboard">Go to Home</Button>}>
+      The link may be old or mistyped.
+    </Empty>
+  </div>
+);
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
-        <Route path="/accept-invite" element={<AcceptInvite />} />
-        <Route path="/auth/google/callback" element={<GoogleAuthCallback />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/customer-voice" element={<ProtectedRoute><CustomerVoice /></ProtectedRoute>} />
-        <Route path="/automation" element={<ProtectedRoute><Automation /></ProtectedRoute>} />
-        <Route path="/training" element={<ProtectedRoute><Training /></ProtectedRoute>} />
-        <Route path="/review" element={<ProtectedRoute><ReviewQueue /></ProtectedRoute>} />
-        <Route path="/tickets" element={<ProtectedRoute><Tickets /></ProtectedRoute>} />
-        <Route path="/tickets/:ticket_id" element={<ProtectedRoute><TicketDetail /></ProtectedRoute>} />
-        <Route path="/actions" element={<ProtectedRoute><Actions /></ProtectedRoute>} />
-        <Route path="/quarantine" element={<ProtectedRoute><QuarantineQueue /></ProtectedRoute>} />
-        <Route path="/brands" element={<ProtectedRoute><Brands /></ProtectedRoute>} />
-        <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
-        <Route path="/admin" element={<ProtectedRoute><Admin /></ProtectedRoute>} />
-        <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-        <Route path="/pay" element={<Pay />} />
-        <Route path="/upgrade" element={<ProtectedRoute><Upgrade /></ProtectedRoute>} />
-        <Route path="/sandbox/:scenarioId?" element={<ProtectedRoute><Sandbox /></ProtectedRoute>} />
-        <Route path="/onboarding" element={<OnboardingRoute><Onboarding /></OnboardingRoute>} />
+        <Route element={<SignedOutShell />}>
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/accept-invite" element={<AcceptInvite />} />
+          <Route path="/auth/google/callback" element={<GoogleAuthCallback />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/pay" element={<Pay />} />
+          <Route path="/onboarding" element={<OnboardingRoute />} />
+        </Route>
+        <Route element={<AppShell />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/tickets/:ticket_id?" element={<Inbox />} />
+          <Route path="/actions" element={<Actions />} />
+          <Route path="/training" element={<Training />} />
+          <Route path="/automation" element={<Automation />} />
+          <Route path="/review" element={<ReviewQueue />} />
+          <Route path="/sandbox/:scenarioId?" element={<Sandbox />} />
+          <Route path="/customer-voice" element={<CustomerVoice />} />
+          <Route path="/quarantine" element={<QuarantineQueue />} />
+          <Route path="/brands" element={<Brands />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/upgrade" element={<Upgrade />} />
+          <Route path="/admin" element={<Admin />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   );

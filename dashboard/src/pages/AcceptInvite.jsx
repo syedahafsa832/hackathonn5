@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import client, { extractErrorMessage } from '../api/client';
-import Alert from '../components/Alert';
+import { saveSession } from '../api/session';
+import AuthShell from '../components/AuthShell';
+import { Button, Field, Notice, Segmented } from '../components/ui';
 import GoogleAuthButton from '../components/GoogleAuthButton';
-import { setLoggedInCookie } from '../api/sessionCookie';
 
 // GoogleAuthButton is a plain <a href> that navigates the whole page to the
 // backend's redirect-based OAuth flow (see its own docstring) — there's no
@@ -11,6 +12,7 @@ import { setLoggedInCookie } from '../api/sessionCookie';
 // is the handoff: set synchronously on click (before the browser's default
 // navigation runs), read back by GoogleAuthCallback.jsx after the round trip.
 const PENDING_INVITE_KEY = 'resolv_pending_invite_token';
+const ROLES = { admin: 'Admin', team_member: 'Team member', viewer: 'Viewer' };
 
 // Invited user's entry point: preview the invite, then sign up or log in
 // through the EXISTING auth endpoints (same as Signup/Login), then accept.
@@ -63,14 +65,11 @@ export default function AcceptInvite() {
         ? { email: invite.email, password, company_name: invite.company_name }
         : { email: invite.email, password };
       const res = await client.post(path, body);
-      const { access_token, refresh_token, expires_in } = res.data;
-      if (!access_token) {
+      if (!res.data.access_token) {
         setError('Check your email to confirm your account, then come back to this link to accept the invite.');
         return;
       }
-      localStorage.setItem('resolv_token', access_token);
-      if (refresh_token) localStorage.setItem('resolv_refresh_token', refresh_token);
-      setLoggedInCookie(expires_in);
+      saveSession(res.data);
 
       await finishAccept();
       navigate('/dashboard');
@@ -81,55 +80,39 @@ export default function AcceptInvite() {
     }
   };
 
-  const inputStyle = { width: '100%', padding: '10px 12px', border: '1px solid var(--border-strong)', borderRadius: '4px', fontSize: '14px' };
+  const role = ROLES[invite?.role] || invite?.role;
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', background: 'var(--bg-secondary)' }}>
-      <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', borderRadius: '8px', padding: '40px', width: '100%', maxWidth: '420px' }}>
-        <div style={{ fontSize: '22px', fontWeight: '700', marginBottom: '12px' }}>Join the team</div>
-
-        {previewError ? (
-          <Alert variant="error">{previewError}</Alert>
-        ) : !invite ? (
-          <div style={{ color: 'var(--text-muted)' }}>Loading invite...</div>
-        ) : invite.status !== 'pending' ? (
-          <Alert variant="error">This invite has already been used or revoked.</Alert>
-        ) : (
-          <>
-            <div style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '20px' }}>
-              You've been invited to join <strong>{invite.company_name}</strong> on tResolv as an <strong>{{ admin: 'Admin', team_member: 'Team member', viewer: 'Viewer' }[invite.role] || invite.role}</strong>.
-              Sign up or log in as <strong>{invite.email}</strong> to accept.
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-              <button type="button" onClick={() => setMode('signup')} style={{ flex: 1, padding: '8px', borderRadius: '4px', border: '1px solid var(--border)', background: mode === 'signup' ? 'var(--accent)' : 'transparent', color: mode === 'signup' ? 'white' : 'var(--text-primary)', fontWeight: 600, cursor: 'pointer' }}>New here</button>
-              <button type="button" onClick={() => setMode('login')} style={{ flex: 1, padding: '8px', borderRadius: '4px', border: '1px solid var(--border)', background: mode === 'login' ? 'var(--accent)' : 'transparent', color: mode === 'login' ? 'white' : 'var(--text-primary)', fontWeight: 600, cursor: 'pointer' }}>I have an account</button>
-            </div>
-
-            <div onClick={startGoogle} style={{ marginBottom: '16px' }}>
-              <GoogleAuthButton text={mode === 'signup' ? 'signup_with' : 'continue_with'} />
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', margin: '4px 0 16px' }}>
-              <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>OR</span>
-              <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
-            </div>
-
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <input type="password" required minLength={mode === 'signup' ? 8 : undefined} placeholder={mode === 'signup' ? 'Create a password (min. 8 characters)' : 'Password'} value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} />
-              <Alert variant="error">{error}</Alert>
-              <button type="submit" disabled={loading} style={{ padding: '11px', borderRadius: '4px', background: 'var(--accent)', color: 'white', fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer' }}>
-                {loading ? 'Working...' : mode === 'signup' ? 'Sign up with email & join' : 'Log in with email & join'}
-              </button>
-            </form>
-          </>
-        )}
-
-        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px' }}>
-          <Link to="/login" style={{ color: 'var(--accent)' }}>Back to sign in</Link>
+    <AuthShell
+      title={invite ? `Join ${invite.company_name}` : 'Join the team'}
+      subtitle={invite ? `You've been invited to tResolv as ${role === 'Admin' ? 'an' : 'a'} ${role}.` : 'Opening your invitation.'}
+      documentTitle="Accept invite"
+    >
+      {previewError ? (
+        <Notice tone="danger">{previewError}</Notice>
+      ) : !invite ? (
+        <div className="stack" role="status" aria-label="Loading invite">
+          <div className="skeleton" style={{ height: 36 }} /><div className="skeleton" style={{ height: 36 }} />
         </div>
-      </div>
-    </div>
+      ) : invite.status !== 'pending' ? (
+        <Notice tone="danger">This invite has already been used or revoked.</Notice>
+      ) : (
+        <div className="stack">
+          <p>Sign up or sign in as <strong>{invite.email}</strong> to accept.</p>
+          <Segmented label="Account" value={mode} onChange={setMode} items={[{ id: 'signup', label: 'New here' }, { id: 'login', label: 'I have an account' }]} />
+          <div onClick={startGoogle}>
+            <GoogleAuthButton text={mode === 'signup' ? 'signup_with' : 'continue_with'} />
+          </div>
+          <div className="or" style={{ margin: 0 }}>or</div>
+          <form onSubmit={handleSubmit} className="stack">
+            <Field label={mode === 'signup' ? 'Create a password' : 'Password'} hint={mode === 'signup' ? 'At least 8 characters.' : undefined}>
+              <input className="input" type="password" required minLength={mode === 'signup' ? 8 : undefined} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+            <Notice tone="danger">{error}</Notice>
+            <Button type="submit" variant="primary" loading={loading}>{mode === 'signup' ? 'Sign up and join' : 'Sign in and join'}</Button>
+          </form>
+        </div>
+      )}
+    </AuthShell>
   );
 }

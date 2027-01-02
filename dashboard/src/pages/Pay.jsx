@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import client from '../api/client';
+import { Wordmark } from '../components/ui';
 
 const PADDLE_JS = 'https://cdn.paddle.com/paddle/v2/paddle.js';
 
@@ -8,10 +9,10 @@ const PADDLE_JS = 'https://cdn.paddle.com/paddle/v2/paddle.js';
 // straight to Paddle; nothing here decides whether a plan is active, that
 // happens only when our server receives Paddle's signed webhook.
 export default function Pay() {
-  const [message, setMessage] = useState('Opening secure checkout…');
+  const [message, setMessage] = useState('Opening secure checkout');
 
   useEffect(() => {
-    document.title = 'Checkout: tResolv';
+    document.title = 'Checkout · tResolv';
     let cancelled = false;
 
     async function open() {
@@ -48,8 +49,9 @@ export default function Pay() {
   }, []);
 
   return (
-    <main style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '24px', textAlign: 'center' }}>
-      <p>{message}</p>
+    <main className="auth" style={{ gap: 14, textAlign: 'center' }}>
+      <Wordmark />
+      <p role="status">{message}</p>
       <a href="/upgrade">Back to plan and billing</a>
     </main>
   );

@@ -1,445 +1,276 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import client from '../api/client';
-import StatCard from '../components/StatCard';
-import ActionCard from '../components/ActionCard';
+import { ChevronRight, ThumbsDown, ThumbsUp } from 'lucide-react';
 import FilteredEmailsWidget from '../components/FilteredEmailsWidget';
-import PlanUsageWidget from '../components/PlanUsageWidget';
-import OnboardingChecklistCard from '../components/OnboardingChecklistCard';
+import { PlanAlert, PlanSummary } from '../components/PlanNotice';
+import SetupChecklist from '../components/SetupChecklist';
+import VolumeChart from '../components/VolumeChart';
+import { Button, Empty, LoadError, Notice, Page, Section, Segmented, SkeletonRows, Status } from '../components/ui';
+import { useBrand } from '../context/BrandContext';
+import { useActions, useAiMode, useBrandFeedback, useQuarantineCount, useTickets } from '../hooks/useApi';
 import { useNotifications } from '../hooks/useNotifications';
-import { useStats, useConversations, useBrandFeedback } from '../hooks/useApi';
+import { isEmailConnected, isLiveMode } from '../utils/brand';
+import { classifyEscalationPriority } from '../utils/escalationTriage';
+import { formatAge, formatDuration, plural } from '../utils/format';
+import { computeTicketStats, customerName, dailyVolume, humanize, lastCustomerActivity, statusInfo } from '../utils/tickets';
 
-function formatTime(iso) {
-  if (!iso) return '-';
-  return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-}
+const RANGES = [{ id: 7, label: '7 days' }, { id: 30, label: '30 days' }, { id: 90, label: '90 days' }, { id: 0, label: 'All time' }];
+const ACTION_NAMES = { cancel_order: 'cancellation', change_address: 'address change' };
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { brand, brands } = useBrand();
+  const tickets = useTickets();
+  const actions = useActions('pending');
+  const mode = useAiMode(brand?.id);
 
   useEffect(() => {
     if (localStorage.getItem('after_auth') !== '/upgrade') return;
     localStorage.removeItem('after_auth');
     navigate('/upgrade');
   }, [navigate]);
-  const { data: stats, isLoading: statsLoading, isError: statsError, refetch: refetchStats } = useStats();
-  const { data: conversations, isLoading: convsLoading, refetch: refetchConvs } = useConversations('active');
-  const { notify, requestPermission, hasBeenAsked, isSupported } = useNotifications();
-  const [showNotifBanner, setShowNotifBanner] = useState(false);
-  const [lastRefreshed, setLastRefreshed] = useState(new Date());
-  const [secondsAgo, setSecondsAgo] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
-  const [slowLoad, setSlowLoad] = useState(false);
-  const [activeBrand, setActiveBrand] = useState(null);
-  const { data: feedbackResponse } = useBrandFeedback(activeBrand?.id);
-  const feedback = feedbackResponse?.feedback;
-  const [knowledgeImported, setKnowledgeImported] = useState(false);
-  // null = not yet known. Real backend state (same /api/ai-mode endpoint the
-  // Onboarding Go Live step and Settings' AI Mode toggle use) — never
-  // inferred from onboarding-step completion, since finishing setup does not
-  // itself make a brand live (see Onboarding.jsx StepGoLive).
-  const [isLive, setIsLive] = useState(null);
-  const [checklistDismissed, setChecklistDismissed] = useState(
-    () => localStorage.getItem('resolv_checklist_dismissed') === 'true'
-  );
-  const prevTicketCount = useRef(0);
 
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await Promise.all([refetchStats(), refetchConvs()]);
-    setLastRefreshed(new Date());
-    setSecondsAgo(0);
-    setRefreshing(false);
-  }, [refetchStats, refetchConvs]);
+  useEffect(() => { if (brands?.length === 0) navigate('/onboarding'); }, [brands, navigate]);
 
-  // Live "X seconds ago" counter
-  useEffect(() => {
-    setSecondsAgo(0);
-    const interval = setInterval(() => setSecondsAgo(s => s + 1), 1000);
-    return () => clearInterval(interval);
-  }, [lastRefreshed]);
+  const live = useMemo(() => (tickets.data ? computeTicketStats(tickets.data) : null), [tickets.data]);
+  useNewTicketAlert(live?.active);
 
-  const loading = statsLoading || convsLoading;
-  const recentConversations = conversations?.slice(0, 3) || [];
-  // Testimonials are a curated highlight reel, not a second copy of Recent
-  // Feedback — both currently read the same chat_feedback rows, so exclude
-  // whatever Recent Feedback already surfaced (its slice(0, 5)) to avoid
-  // showing the identical quote in both sections on this page.
-  const recentFeedbackIds = new Set((feedback || []).slice(0, 5).map(f => f.id));
-  const testimonials = (feedback || []).filter(
-    f => f.rating === 'positive' && f.feedback_text && !recentFeedbackIds.has(f.id)
-  );
-
-  // Request notification permission on mount and check brands for onboarding
-  useEffect(() => {
-    if (isSupported && !hasBeenAsked()) {
-      setShowNotifBanner(true);
-    }
-    client.get('/api/brands').then(res => {
-      const brands = res.data?.brands || (Array.isArray(res.data) ? res.data : []);
-      if (brands.length === 0) {
-        navigate('/onboarding');
-      } else {
-        const brand = brands[0];
-        setActiveBrand(brand);
-        // Any ready knowledge base source counts - not just ones the Shopify
-        // import pipeline created. shopify/import-status only ever lists
-        // source_type="shopify_sync" rows, so a merchant who manually
-        // uploaded/pasted a policy doc (source_type="text", the Knowledge
-        // Base page's own "Uploaded"/"Ready" source) never tripped this step
-        // even though real, usable knowledge already existed - and gating
-        // the check on Shopify being connected at all meant a manual-only
-        // knowledge base (no Shopify import ever run) could never check this
-        // step either. /knowledge/sources lists every source regardless of
-        // type or how it got there, so this now matches what the Knowledge
-        // Base page itself shows as "Ready".
-        client.get(`/api/v2/brands/${brand.id}/knowledge/sources`)
-          .then(r => setKnowledgeImported((r.data?.sources || []).some(s => s.status === 'completed')))
-          .catch(() => {});
-        client.get('/api/ai-mode', { params: { store_id: brand.id } })
-          .then(r => setIsLive(['supervised', 'autopilot', 'active'].includes(r.data?.mode)))
-          .catch(() => setIsLive(false));
-      }
-    }).catch(() => {
-      // brands check failed — stay on dashboard
-    });
-  }, []);
-
-  // Show a "waking up the server" message if loading takes more than 3s (Render free-tier cold start)
-  useEffect(() => {
-    if (!loading) {
-      setSlowLoad(false);
-      return;
-    }
-    const timer = setTimeout(() => setSlowLoad(true), 3000);
-    return () => clearTimeout(timer);
-  }, [loading]);
-
-  // Update document title with pending count
-  useEffect(() => {
-    const pending = stats?.escalatedChats ?? 0;
-    document.title = pending > 0 ? `(${pending}) Dashboard: tResolv` : 'Dashboard: tResolv';
-    return () => { document.title = 'Dashboard: tResolv'; };
-  }, [stats?.escalatedChats]);
-
-  // Notify on new active tickets
-  useEffect(() => {
-    const count = stats?.activeConversations ?? 0;
-    if (count > prevTicketCount.current && prevTicketCount.current > 0) {
-      notify('New Ticket', `You have ${count} active tickets`);
-    }
-    prevTicketCount.current = count;
-  }, [stats?.activeConversations]);
-
-  const gmailConnected = !!activeBrand?.gmail_connected;
-  const shopifyConnected = !!activeBrand?.shopify_connected || !!activeBrand?.shopify_domain;
-  const replyStyleDone = localStorage.getItem('resolv_reply_style_done') === 'true';
-  const testReplyDone = localStorage.getItem('resolv_test_reply_done') === 'true';
-  // A merchant who explicitly skipped the onboarding test (rather than
-  // running one) made a deliberate choice — the checklist shouldn't keep
-  // nagging "Run your first AI conversation" on every dashboard visit.
-  const testReplySkipped = localStorage.getItem('resolv_test_reply_skipped') === 'true';
-
-  const onboardingSteps = {
-    shopify: shopifyConnected,
-    knowledge: knowledgeImported,
-    gmail: gmailConnected,
-    replyStyle: replyStyleDone,
-    testAi: testReplyDone || testReplySkipped,
-    goLive: !!isLive,
-  };
-
-  const dismissChecklist = () => {
-    localStorage.setItem('resolv_checklist_dismissed', 'true');
-    setChecklistDismissed(true);
-  };
+  const waiting = (live?.escalated ?? 0) + (actions.data?.length ?? 0);
+  const title = brand?.name || 'Home';
 
   return (
-    <div style={{ padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: '28px' }}>
-
-      {/* Trial/plan status — first thing on the page so an ending/expired
-          trial is seen immediately, not buried below onboarding/notification
-          banners. */}
-      <PlanUsageWidget />
-
-      {/* Onboarding checklist — stays visible through the completion/celebration
-          state (not hidden the instant allDone flips true) so there's actually
-          something to celebrate; the user dismisses it for good afterwards. */}
-      {activeBrand && !checklistDismissed && (
-        <OnboardingChecklistCard steps={onboardingSteps} onDismiss={dismissChecklist} />
-      )}
-
-      {/* Luna Sandbox entry point - works with no Shopify/Gmail connected */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', padding: '14px 18px', background: '#ECFEFF', border: '1px solid #A5F3FC', borderRadius: '8px' }}>
-        <div style={{ fontSize: '13.5px', color: '#0F172A', lineHeight: 1.45, maxWidth: '640px' }}>
-          <strong>See Luna in action.</strong> Watch how Luna handles real support requests using a sample Shopify store. No Shopify or Gmail connection required.
+    <Page
+      title={title}
+      documentTitle={waiting > 0 ? `(${waiting}) Home` : 'Home'}
+      description={<LunaState mode={mode.data} unknown={mode.data === undefined} />}
+      actions={<Button to="/tickets">Open inbox</Button>}
+    >
+      <PlanAlert />
+      {brand && <SetupChecklist brand={brand} />}
+      <NotificationPrompt />
+      <NeedsYou tickets={tickets} actions={actions} />
+      <Results tickets={tickets} />
+      <div className="two-col">
+        <RecentConversations tickets={tickets} emailConnected={!brand || isEmailConnected(brand)} />
+        <div>
+          <Section title="Your plan"><PlanSummary /></Section>
+          <Section title="Email filter" description="Last 7 days"><FilteredEmailsWidget /></Section>
         </div>
-        <Link to="/sandbox" style={{ padding: '9px 20px', background: '#06B6D4', color: 'white', borderRadius: '6px', textDecoration: 'none', fontSize: '13px', fontWeight: '600', whiteSpace: 'nowrap' }}>
-          Test Luna
-        </Link>
       </div>
+      {brand && <RecentFeedback brandId={brand.id} />}
+    </Page>
+  );
+}
 
-      {/* Cold-start notice */}
-      {loading && slowLoad && (
-        <div style={{ textAlign: 'center', fontSize: '13px', color: '#94A3B8', padding: '8px' }}>
-          Getting things ready. The first load can take about 20 seconds.
-        </div>
-      )}
+function LunaState({ mode, unknown }) {
+  if (unknown) return 'Your support at a glance.';
+  if (!isLiveMode(mode)) return <><Status>Luna is paused</Status> <Link to="/settings?tab=luna" style={{ marginLeft: 8 }}>Change</Link></>;
+  return <Status tone="success">Luna is on and answering customers</Status>;
+}
 
-      {/* Notification permission banner */}
-      {showNotifBanner && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: '#ECFEFF', border: '1px solid #06B6D4', borderRadius: '6px', fontSize: '13px' }}>
-          <span style={{ color: '#0F172A' }}>Enable desktop notifications to be alerted when new tickets arrive.</span>
-          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
-            <button
-              onClick={async () => { await requestPermission(); setShowNotifBanner(false); }}
-              style={{ padding: '5px 12px', borderRadius: '4px', background: '#06B6D4', color: 'white', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}
-            >
-              Enable
-            </button>
-            <button
-              onClick={() => { localStorage.setItem('resolv_notifications', 'dismissed'); setShowNotifBanner(false); }}
-              style={{ padding: '5px 12px', borderRadius: '4px', border: '1px solid #E4E4E7', background: 'transparent', fontSize: '12px', cursor: 'pointer', color: '#475569' }}
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
+// Notify when the number of active conversations goes up, never on first load.
+function useNewTicketAlert(active) {
+  const { notify } = useNotifications();
+  const previous = useRef(null);
+  useEffect(() => {
+    if (active == null) return;
+    if (previous.current != null && active > previous.current) notify('New conversation', `You have ${plural(active, 'active conversation')}`);
+    previous.current = active;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+}
 
-      {/* Content header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#0F172A' }}>Overview</h2>
-        <span style={{ fontSize: '13px', color: '#94A3B8' }}>
-          {secondsAgo === 0 ? 'Just updated' : `Updated ${secondsAgo < 60 ? `${secondsAgo}s` : `${Math.floor(secondsAgo / 60)}m ${secondsAgo % 60}s`} ago`}
-          {' · '}
-          <button
-            onClick={handleRefresh}
-            disabled={refreshing}
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: '4px',
-              padding: 0, background: 'transparent', border: 'none',
-              cursor: refreshing ? 'not-allowed' : 'pointer',
-              fontSize: '13px', fontWeight: '500', color: '#06B6D4',
-              opacity: refreshing ? 0.6 : 1,
-              fontFamily: 'inherit',
-            }}
-          >
-            <span style={{ display: 'inline-block', animation: refreshing ? 'spin 0.8s linear infinite' : 'none' }}>↻</span>
-            {refreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </span>
+function NotificationPrompt() {
+  const { requestPermission, hasBeenAsked, isSupported } = useNotifications();
+  const [show, setShow] = useState(() => isSupported && !hasBeenAsked());
+  if (!show) return null;
+  return (
+    <div className="section">
+      <Notice
+        tone="info"
+        onDismiss={() => { localStorage.setItem('resolv_notifications', 'dismissed'); setShow(false); }}
+        action={<button type="button" className="link-btn" onClick={async () => { await requestPermission(); setShow(false); }}>Turn on notifications</button>}
+      >
+        Get a desktop notification when a new conversation arrives.
+      </Notice>
+    </div>
+  );
+}
+
+function NeedsYou({ tickets, actions }) {
+  const { data: held = 0 } = useQuarantineCount();
+
+  const items = [];
+  (actions.data || []).forEach((a) => items.push({
+    key: `a${a.id}`, to: '/actions', at: a.created_at,
+    title: `Approve ${ACTION_NAMES[a.action_type] || humanize(a.action_type).toLowerCase()}${a.order_id ? ` for order #${String(a.order_id).replace(/^#/, '')}` : ''}`,
+    sub: a.customer_name || a.customer_email, tag: 'Approval', tone: 'warning',
+  }));
+  (tickets.data || []).filter((t) => t.status === 'escalated').forEach((t) => {
+    const { level, reasonLabel } = classifyEscalationPriority(t);
+    items.push({ key: t.id, to: `/tickets/${t.id}`, at: lastCustomerActivity(t), title: t.subject || 'Conversation needs a person', sub: `${customerName(t)}. ${reasonLabel}`, tag: level === 'urgent' ? 'Urgent' : 'Escalated', tone: level === 'urgent' ? 'danger' : 'warning' });
+  });
+
+  const loaded = tickets.data && actions.data;
+  const failed = !loaded && (tickets.error || actions.error);
+  const retry = () => { tickets.refetch(); actions.refetch(); };
+
+  return (
+    <Section title="Needs you" action={items.length > 5 && <Link to="/actions">See all {items.length}</Link>}>
+      <div className="panel">
+        {failed ? <LoadError title="We couldn't check what needs you" error={failed} onRetry={retry} retrying={tickets.isFetching || actions.isFetching} />
+          : !loaded ? <SkeletonRows rows={2} />
+            : items.length === 0 ? (
+              <div className="panel-pad"><Status tone="success">You're all caught up. Nothing is waiting for a decision.</Status></div>
+            ) : (
+              <div className="list">
+                {items.slice(0, 5).map((item) => (
+                  <Link key={item.key} to={item.to} className="list-row needs">
+                    <span style={{ width: 84, flexShrink: 0 }}><Status tone={item.tone}>{item.tag}</Status></span>
+                    <span className="grow"><span className="list-title truncate" style={{ display: 'block' }}>{item.title}</span><span className="list-sub truncate" style={{ display: 'block' }}>{item.sub}</span></span>
+                    <span className="small muted num">{formatAge(item.at)}</span>
+                    <ChevronRight size={16} className="muted" aria-hidden />
+                  </Link>
+                ))}
+              </div>
+            )}
+        {held > 0 && <div className="panel-foot small"><span className="grow">{plural(held, 'email')} held back because Luna wasn't sure {held === 1 ? 'it was' : 'they were'} from a customer.</span><Link to="/quarantine">Check {held === 1 ? 'it' : 'them'}</Link></div>}
       </div>
+    </Section>
+  );
+}
 
-      {/* Stat cards — statsError && no cached data means the request itself
-          failed (cold start / network), not that activity is genuinely
-          zero. Show '-' instead of a confident-but-wrong 0 in that case. */}
-      {statsError && !stats && (
-        <div style={{ fontSize: '12.5px', color: '#B45309', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '6px', padding: '8px 12px' }}>
-          Couldn't load live stats. Retrying automatically. These numbers aren't final yet.
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-        <StatCard
-          label="Active Conversations"
-          value={stats ? stats.activeConversations : (statsError ? '-' : 0)}
-          loading={loading}
-          subtitle="Real-time open chats"
-        />
-        <StatCard
-          label="AI Responded"
-          value={stats?.aiHandledPct != null ? `${stats.aiHandledPct}%` : '-'}
-          loading={loading}
-          subtitle="Replies sent by AI automatically"
-          isAi={true}
-        />
-        <StatCard
-          label="Escalated Chats"
-          value={stats ? stats.escalatedChats : (statsError ? '-' : 0)}
-          loading={loading}
-          subtitle="Need immediate attention"
-        />
-        <StatCard
-          label="Pending Approvals"
-          value={stats ? stats.pendingApprovals : (statsError ? '-' : 0)}
-          loading={loading}
-          subtitle="Actions awaiting review"
-        />
-        <StatCard
-          label="Median Response Time"
-          value={(() => {
-            const s = stats?.avgResponseSeconds;
-            if (s == null) return '-';
-            if (s < 60) return `${s}s`;
-            return `${Math.floor(s / 60)}m ${s % 60}s`;
-          })()}
-          loading={loading}
-          subtitle="Time to first AI auto-reply, last 7 days"
-        />
-        <StatCard
-          label="Resolved"
-          value={stats ? stats.resolvedCount : (statsError ? '-' : 0)}
-          loading={loading}
-          subtitle="Conversations closed out"
-        />
-        <StatCard
-          label="Customer Satisfaction"
-          value={stats?.csatPct != null ? `${stats.csatPct}%` : '-'}
-          loading={loading}
-          subtitle={stats?.csatPct != null ? 'Positive CSAT responses' : 'No CSAT surveys sent yet'}
-        />
-        <StatCard
-          label="Avg AI Confidence"
-          value={stats?.avgConfidencePct != null ? `${stats.avgConfidencePct}%` : '-'}
-          loading={loading}
-          subtitle="Model's own certainty in its replies"
-        />
+function Metric({ label, value, note }) {
+  return (
+    <div className="metric">
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value ?? <span className="muted" style={{ fontSize: 18, fontWeight: 500 }}>No data yet</span>}</div>
+      <div className="metric-note">{note}</div>
+    </div>
+  );
+}
+
+function Results({ tickets }) {
+  const [range, setRange] = useState(30);
+  const { data } = tickets;
+  const stats = useMemo(() => (data ? computeTicketStats(data, range) : null), [data, range]);
+  const volume = useMemo(() => (data ? dailyVolume(data, range || 90) : null), [data, range]);
+  const picker = <Segmented label="Time range" items={RANGES} value={range} onChange={setRange} />;
+
+  if (!stats) {
+    return (
+      <Section title="Luna's results" action={picker}>
+        {tickets.error ? (
+          <div className="panel"><LoadError title="We couldn't load your results" error={tickets.error} onRetry={tickets.refetch} retrying={tickets.isFetching} /></div>
+        ) : (
+          <div className="metrics" role="status" aria-label="Loading results">
+            {[0, 1, 2, 3].map((i) => <div key={i} className="metric"><div className="skeleton" style={{ height: 12, width: '60%' }} /><div className="skeleton" style={{ height: 24, width: '40%', margin: '12px 0 10px' }} /><div className="skeleton" style={{ height: 11, width: '75%' }} /></div>)}
+          </div>
+        )}
+      </Section>
+    );
+  }
+
+  if (stats.total === 0) {
+    return (
+      <Section title="Luna's results" action={picker}>
+        <div className="panel"><Empty title={data.length ? 'No conversations in this period' : 'Results appear with your first conversation'}>{data.length ? 'Try a longer time range.' : "You'll see how much Luna answers, how quickly, and what customers ask about."}</Empty></div>
+      </Section>
+    );
+  }
+
+  const topCount = stats.topIntents[0]?.count || 1;
+  return (
+    <Section title="Luna's results" description="Conversations started in this period." action={picker}>
+      <div className="metrics">
+        <Metric label="Answered by Luna" value={`${stats.answeredPct}%`} note={`${stats.answered} of ${plural(stats.total, 'conversation')}`} />
+        <Metric label="Typical first reply" value={formatDuration(stats.medianReplySeconds)} note="Median, Luna's replies" />
+        <Metric label="Happy customers" value={stats.csatPct != null ? `${stats.csatPct}%` : null} note={stats.surveyed ? `From ${plural(stats.surveyed, 'survey reply', 'survey replies')}` : 'No survey replies yet'} />
+        <Metric label="Closed" value={stats.resolved} note={`${stats.active} still active, ${stats.escalated} escalated`} />
       </div>
-
-      {stats?.topIntents?.length > 0 && (
-        <div style={{ border: '1px solid #E4E4E7', borderRadius: '8px', background: 'white', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <h2 style={{ margin: 0, fontSize: '13px', fontWeight: '600', color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Common Intents</h2>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            {stats.topIntents.map(({ intent, count }) => (
-              <span key={intent} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '100px', background: '#F8FAFC', border: '1px solid #E4E4E7', fontSize: '13px', color: '#0F172A' }}>
-                {intent.replace(/_/g, ' ')}
-                <strong style={{ color: '#06B6D4' }}>{count}</strong>
-              </span>
-            ))}
-          </div>
+      <div className="two-col" style={{ marginTop: 24 }}>
+        <div>
+          <h3 style={{ marginBottom: 12 }}>Conversations per day{range === 0 && <span className="muted" style={{ fontWeight: 400 }}>, last 90 days</span>}</h3>
+          <VolumeChart data={volume} />
         </div>
-      )}
-
-      {/* Recent Conversations + Filtered Emails — side by side, stacks below 768px */}
-      <div className="dashboard-two-col">
-        <section style={{ border: '1px solid #E4E4E7', borderRadius: '8px', background: 'white', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: '#0F172A' }}>Recent Conversations</h2>
-            <Link to="/tickets" style={{ fontSize: '13px', color: '#06B6D4', fontWeight: '500', textDecoration: 'none' }} onMouseEnter={e => e.target.style.textDecoration = 'underline'} onMouseLeave={e => e.target.style.textDecoration = 'none'}>View all →</Link>
-          </div>
-
-          {!loading && recentConversations.length === 0 && !gmailConnected ? (
-            <div style={{ padding: '32px 8px', textAlign: 'center' }}>
-              <div style={{ fontSize: '32px', marginBottom: '10px' }}>📭</div>
-              <div style={{ fontSize: '14px', fontWeight: '600', color: '#0F172A', marginBottom: '6px' }}>No conversations yet</div>
-              <p style={{ fontSize: '13px', color: '#94A3B8', marginBottom: '14px' }}>
-                Connect your Gmail to start receiving and resolving support emails.
-              </p>
-              <Link to="/onboarding" style={{ display: 'inline-block', padding: '8px 18px', background: '#06B6D4', color: 'white', borderRadius: '6px', textDecoration: 'none', fontSize: '13px', fontWeight: '600' }}>
-                Connect Gmail →
-              </Link>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {loading ? (
-                [1, 2, 3].map(i => (
-                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', border: '1px solid #F1F5F9', borderRadius: '6px' }}>
-                    <div style={{ flex: 1 }}>
-                      <div className="skeleton" style={{ height: '13px', width: '140px', marginBottom: '6px' }} />
-                      <div className="skeleton" style={{ height: '12px', width: '200px' }} />
-                    </div>
-                    <div className="skeleton" style={{ height: '12px', width: '50px' }} />
-                  </div>
-                ))
-              ) : recentConversations.length === 0 ? (
-                <div style={{ padding: '24px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>No conversations yet</div>
-              ) : recentConversations.map(c => (
-                <div
-                  key={c.id}
-                  onClick={() => navigate(`/tickets/${c.id}`)}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', border: '1px solid #F1F5F9', borderRadius: '6px', cursor: 'pointer' }}
-                  onMouseEnter={e => e.currentTarget.style.background = '#F8FAFC'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '13px', fontWeight: '500', color: '#0F172A' }}>{c.customer_email || c.sender_id || '-'}</div>
-                    <div style={{ fontSize: '12px', color: '#94A3B8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message || '-'}</div>
-                  </div>
-                  <span style={{ fontFamily: 'DM Mono, monospace', fontSize: '12px', color: '#64748B', flexShrink: 0, marginLeft: '12px' }}>{formatTime(c.updated_at)}</span>
+        <div>
+          <h3 style={{ marginBottom: 12 }}>What customers ask about</h3>
+          {stats.topIntents.length === 0 ? <p className="muted">Topics appear once Luna has sorted a few conversations.</p> : (
+            <div className="stack" style={{ gap: 11 }}>
+              {stats.topIntents.map(({ intent, count }) => (
+                <div key={intent} className="bar-row">
+                  <span className="truncate" title={humanize(intent)}>{humanize(intent)}</span>
+                  <span className="bar-track"><i style={{ width: `${(count / topCount) * 100}%` }} /></span>
+                  <span className="num" style={{ textAlign: 'right' }}>{count}</span>
                 </div>
               ))}
             </div>
           )}
-        </section>
-
-        <FilteredEmailsWidget />
-      </div>
-
-      {/* Escalation Queue */}
-      <section>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <h2 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: '#0F172A' }}>Escalation Queue</h2>
-          <Link to="/actions" style={{ fontSize: '13px', color: '#06B6D4', fontWeight: '500', textDecoration: 'none' }} onMouseEnter={e => e.target.style.textDecoration = 'underline'} onMouseLeave={e => e.target.style.textDecoration = 'none'}>View queue →</Link>
+          {stats.confidencePct != null && <p className="small muted" style={{ marginTop: 18 }}>Luna's average confidence in her answers was {stats.confidencePct}%.</p>}
         </div>
+      </div>
+    </Section>
+  );
+}
 
-        {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {[1,2,3].map(i => <div key={i} className="skeleton" style={{ height: '100px', borderRadius: '6px' }} />)}
-          </div>
-        ) : statsError && !stats ? (
-          <div style={{ padding: '32px', textAlign: 'center', border: '1px solid #FDE68A', borderRadius: '8px', background: '#FFFBEB', color: '#B45309', fontSize: '14px' }}>
-            Couldn't check for escalations right now. Retrying automatically.
-          </div>
-        ) : (stats?.escalatedChats ?? 0) === 0 ? (
-          <div style={{ padding: '32px', textAlign: 'center', border: '1px solid #E4E4E7', borderRadius: '8px', background: 'white', color: '#64748B', fontSize: '14px' }}>
-            Escalation queue is empty ✓
-          </div>
-        ) : (
-          <div style={{ padding: '32px', background: 'white', border: '1px solid #E4E4E7', borderRadius: '8px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-            <span style={{ fontSize: '14px', color: '#475569' }}>
-              There are <strong>{stats.escalatedChats}</strong> conversations awaiting human intervention.
-            </span>
-            <Link to="/actions" style={{ padding: '10px 20px', background: '#06B6D4', color: 'white', borderRadius: '6px', textDecoration: 'none', fontSize: '14px', fontWeight: '600' }}>Review Escalations</Link>
-          </div>
-        )}
-      </section>
+function RecentConversations({ tickets, emailConnected }) {
+  const recent = (tickets.data || []).slice(0, 6);
+  return (
+    <Section title="Recent conversations" action={recent.length > 0 && <Link to="/tickets">View inbox</Link>}>
+      <div className="panel">
+        {!tickets.data ? (tickets.error ? <LoadError error={tickets.error} onRetry={tickets.refetch} retrying={tickets.isFetching} /> : <SkeletonRows rows={5} />)
+          : recent.length === 0 ? (
+            <Empty luna title="No conversations yet" action={!emailConnected && <Button variant="primary" to="/onboarding">Connect your email</Button>}>
+              {emailConnected ? 'New customer messages will show up here.' : 'Connect your support email so Luna can start answering customers.'}
+            </Empty>
+          ) : (
+            <div className="list">
+              {recent.map((t) => {
+                const { label, tone } = statusInfo(t.status);
+                return (
+                  <Link key={t.id} to={`/tickets/${t.id}`} className="list-row">
+                    <span className="grow">
+                      <span className="spread"><span className="list-title truncate">{customerName(t)}</span><span className="small muted num">{formatAge(lastCustomerActivity(t))}</span></span>
+                      <span className="spread"><span className="list-sub truncate">{t.subject || t.last_message || t.message || 'No preview'}</span><Status tone={tone}>{label}</Status></span>
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+      </div>
+    </Section>
+  );
+}
 
-      {/* Recent Feedback — real thumbs+comments left via the chat widget's
-          post-conversation rating, not a fabricated metric. */}
-      <section>
-        <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: '600', color: '#0F172A' }}>Recent Feedback</h2>
-        {!feedback || feedback.length === 0 ? (
-          <div style={{ padding: '32px', textAlign: 'center', border: '1px solid #E4E4E7', borderRadius: '8px', background: 'white', color: '#64748B', fontSize: '14px' }}>
-            No customer feedback yet. It'll show up here once customers rate a conversation.
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {feedback.slice(0, 5).map(f => (
-              <div
-                key={f.id}
-                onClick={() => f.ticket_id && navigate(`/tickets/${f.ticket_id}`)}
-                style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '14px 16px', border: '1px solid #E4E4E7', borderRadius: '8px', background: 'white', cursor: f.ticket_id ? 'pointer' : 'default' }}
-              >
-                <span style={{ fontSize: '16px', lineHeight: 1 }}>{f.rating === 'positive' ? '👍' : '👎'}</span>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  {f.feedback_text ? (
-                    <div style={{ fontSize: '13px', color: '#0F172A', lineHeight: 1.5 }}>"{f.feedback_text}"</div>
-                  ) : (
-                    <div style={{ fontSize: '13px', color: '#94A3B8', fontStyle: 'italic' }}>No comment left</div>
-                  )}
-                  <div style={{ fontSize: '11px', color: '#94A3B8', marginTop: '4px' }}>{formatTime(f.created_at)}</div>
-                </div>
+// Only real ratings customers left, never samples.
+function RecentFeedback({ brandId }) {
+  const query = useBrandFeedback(brandId);
+  const feedback = query.data?.feedback || [];
+  const withText = feedback.filter((f) => f.feedback_text);
+  const shown = [...withText, ...feedback.filter((f) => !f.feedback_text)].slice(0, 4);
+
+  return (
+    <Section title="What customers said" action={feedback.length > 0 && <Link to="/customer-voice">All feedback</Link>}>
+      <div className="panel">
+        {!query.data ? (query.error ? <LoadError error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={2} />)
+          : shown.length === 0 ? <div className="panel-pad muted">No ratings yet. They'll appear here once customers rate a conversation.</div>
+            : (
+              <div className="list">
+                {shown.map((f) => {
+                  const Icon = f.rating === 'positive' ? ThumbsUp : ThumbsDown;
+                  const body = (
+                    <>
+                      <Icon size={16} aria-label={f.rating === 'positive' ? 'Positive' : 'Negative'} color={f.rating === 'positive' ? 'var(--good-mark)' : 'var(--bad-mark)'} style={{ flexShrink: 0 }} />
+                      <span className="grow">{f.feedback_text ? `“${f.feedback_text}”` : <span className="muted">No comment left</span>}</span>
+                      <span className="small muted num">{formatAge(f.created_at)}</span>
+                    </>
+                  );
+                  return f.ticket_id ? <Link key={f.id} to={`/tickets/${f.ticket_id}`} className="list-row">{body}</Link> : <div key={f.id}>{body}</div>;
+                })}
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Customer Testimonials — trust/beta foundation. Only ever shows real
-          positive feedback with a written comment; never fabricated. This
-          is also the integration point for a future Trustpilot pull. */}
-      {testimonials.length > 0 && (
-        <section>
-          <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: '600', color: '#0F172A' }}>Customer Testimonials</h2>
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-            {testimonials.slice(0, 4).map(f => (
-              <div key={f.id} style={{ flex: '1 1 220px', padding: '16px', border: '1px solid #E4E4E7', borderRadius: '8px', background: '#F8FAFC', fontSize: '13px', color: '#0F172A', lineHeight: 1.5 }}>
-                "{f.feedback_text}"
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
+            )}
+      </div>
+    </Section>
   );
 }

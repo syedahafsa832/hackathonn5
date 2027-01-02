@@ -1,295 +1,200 @@
-import { useEffect, useRef, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
-import client, { extractErrorMessage } from '../api/client';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import client from '../api/client';
 import { gmailOAuthErrorMessage } from '../components/gmailOAuthErrors';
 import HelpContactLink from '../components/HelpContactLink';
-import EmailForwardingSetup from '../components/EmailForwardingSetup';
-
-function Dot({ connected }) {
-  return (
-    <span style={{
-      display: 'inline-block',
-      width: '8px',
-      height: '8px',
-      borderRadius: '50%',
-      background: connected ? 'var(--success)' : 'var(--text-muted)',
-      marginRight: '6px',
-    }} />
-  );
-}
-
-// tResolv is single-store-per-account — this is the settings view for
-// that one store's identity, refund policy, Shopify connection, and
-// Gmail inbox. Previously this component (BrandCard) was one card among
-// many in a list you could add to; there's no "add another" flow anymore.
-function StoreCard({ brand, highlightGmail }) {
-  const [expanded, setExpanded] = useState(highlightGmail || false);
-  const [connecting, setConnecting] = useState(false);
-  const [connectMsg, setConnectMsg] = useState('');
-  const [testResult, setTestResult] = useState(null);
-  const [agentName, setAgentName] = useState(brand.agent_name || 'Luna');
-  const [brandName, setBrandName] = useState(brand.name || '');
-  const [emailSignature, setEmailSignature] = useState(brand.email_signature || '');
-  const [savingIdentity, setSavingIdentity] = useState(false);
-  const [identityMsg, setIdentityMsg] = useState('');
-
-  const saveIdentity = async () => {
-    setSavingIdentity(true);
-    setIdentityMsg('');
-    try {
-      await client.put(`/api/brands/${brand.id}`, { name: brandName, agent_name: agentName, email_signature: emailSignature });
-      setIdentityMsg('Saved!');
-    } catch (err) {
-      setIdentityMsg(err.response?.data?.detail || 'Failed to save.');
-    } finally {
-      setSavingIdentity(false);
-    }
-  };
-
-  // Refund policy fields save independently through /api/v2/brands, which is
-  // tenant-scoped (unlike the legacy /api/brands PUT above, which has no
-  // ownership check). The scalar fields (return window, digital-product
-  // exclusion, notes) already come back on `brand` from the page's initial
-  // /api/brands list load, since that endpoint blocklists only two secret
-  // columns rather than allowlisting — new columns pass through automatically.
-  // The excluded-product/collection lists live in their own tables, so they
-  // need a separate fetch; done lazily on first expand, not on every load.
-  const [returnPolicyDays, setReturnPolicyDays] = useState(brand.return_policy_days ?? 30);
-  const [excludeDigitalProducts, setExcludeDigitalProducts] = useState(!!brand.exclude_digital_products);
-  const [refundNotes, setRefundNotes] = useState(brand.refund_notes || '');
-  const [excludedProductIds, setExcludedProductIds] = useState('');
-  const [excludedCollectionIds, setExcludedCollectionIds] = useState('');
-  const [savingRefundPolicy, setSavingRefundPolicy] = useState(false);
-  const [refundPolicyMsg, setRefundPolicyMsg] = useState('');
-  const excludedListsLoaded = useRef(false);
-
-  useEffect(() => {
-    if (!expanded || excludedListsLoaded.current) return;
-    excludedListsLoaded.current = true;
-    Promise.all([
-      client.get(`/api/v2/brands/${brand.id}/refund-policy/excluded-products`),
-      client.get(`/api/v2/brands/${brand.id}/refund-policy/excluded-collections`),
-    ]).then(([productsRes, collectionsRes]) => {
-      setExcludedProductIds((productsRes.data?.ids || []).join(', '));
-      setExcludedCollectionIds((collectionsRes.data?.ids || []).join(', '));
-    }).catch(() => {
-      // Non-fatal — the lists just start empty; the merchant can still see
-      // and edit the scalar policy fields, and re-expanding retries the fetch
-      // since excludedListsLoaded only guards against duplicate calls while
-      // still expanded, not across a collapse/re-expand cycle... actually it
-      // does persist across that too (ref survives re-render), which is fine:
-      // a failed load leaving the field blank is safe (empty diff on save,
-      // not a silent data-loss risk) rather than surprising.
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expanded]);
-
-  const parseIds = (str) =>
-    str.split(',').map((s) => s.trim()).filter(Boolean).map(Number).filter((n) => Number.isInteger(n));
-
-  const saveRefundPolicy = async () => {
-    setSavingRefundPolicy(true);
-    setRefundPolicyMsg('');
-    try {
-      await Promise.all([
-        client.patch(`/api/v2/brands/${brand.id}`, {
-          return_policy_days: Number(returnPolicyDays),
-          exclude_digital_products: excludeDigitalProducts,
-          refund_notes: refundNotes,
-        }),
-        client.put(`/api/v2/brands/${brand.id}/refund-policy/excluded-products`, {
-          ids: parseIds(excludedProductIds),
-        }),
-        client.put(`/api/v2/brands/${brand.id}/refund-policy/excluded-collections`, {
-          ids: parseIds(excludedCollectionIds),
-        }),
-      ]);
-      setRefundPolicyMsg('Saved!');
-    } catch (err) {
-      setRefundPolicyMsg(extractErrorMessage(err, 'Failed to save refund policy.'));
-    } finally {
-      setSavingRefundPolicy(false);
-    }
-  };
-
-  const testShopify = async () => {
-    setConnecting(true);
-    setConnectMsg('');
-    setTestResult(null);
-    try {
-      const res = await client.post(`/api/brands/${brand.id}/test-connection`);
-      const data = res.data;
-      setTestResult(data);
-      setConnectMsg(data?.success ? 'Connected successfully!' : (data?.error || 'Connection failed.'));
-    } catch (err) {
-      setConnectMsg(err.response?.data?.detail || 'Connection failed.');
-    } finally {
-      setConnecting(false);
-    }
-  };
-
-  // "Connected" here must mean a real Shopify connection, not merely that
-  // the brand row is active (every brand is is_active by default from
-  // creation, Shopify or not) - same signal Onboarding.jsx already uses,
-  // so the Store page and onboarding checklist can't contradict each other.
-  const connected = !!(brand.shopify_connected || brand.shopify_domain);
-
-  return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg-primary)', overflow: 'hidden' }}>
-      <div
-        onClick={() => setExpanded(e => !e)}
-        style={{ padding: '20px 24px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-        onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-secondary)'}
-        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-            <Dot connected={connected} />
-            <span style={{ fontWeight: '600', fontSize: '15px' }}>{brand.name}</span>
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'DM Mono, monospace' }}>
-            {brand.shopify_shop_name ? `${brand.shopify_shop_name}.myshopify.com` : 'No domain'}
-          </div>
-        </div>
-        <div style={{ textAlign: 'right', fontSize: '12px', color: 'var(--text-secondary)' }}>
-          <div style={{ marginBottom: '2px', fontFamily: 'DM Mono, monospace', fontSize: '14px', fontWeight: '500' }}>
-            {brand.ticket_count || brand.tickets_count || '-'} tickets
-          </div>
-          <div>{connected ? '● Connected' : '○ Not connected'}</div>
-        </div>
-      </div>
-
-      {expanded && (
-        <div style={{ padding: '0 24px 20px', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
-          <div style={{ display: 'flex', gap: '24px', marginBottom: '16px', flexWrap: 'wrap' }}>
-            {[
-              ['Store', brand.shopify_shop_name || '-'],
-              ['Support email', brand.support_email || '-'],
-              ['Return window', brand.return_policy_days != null ? `${brand.return_policy_days} days` : '-'],
-              ['Auto-approve ≤', brand.auto_approve_threshold != null ? `$${brand.auto_approve_threshold}` : '-'],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '2px' }}>{label}</div>
-                <div style={{ fontFamily: 'DM Mono, monospace', fontWeight: '500', fontSize: '13px' }}>{value}</div>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>AI Agent Name</div>
-              <input
-                value={agentName}
-                onChange={e => setAgentName(e.target.value)}
-                placeholder="luna"
-                maxLength={20}
-                style={{ padding: '7px 10px', borderRadius: '4px', border: '1px solid var(--border)', fontSize: '13px', width: '160px' }}
-              />
-            </div>
-            <div>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>Store Display Name</div>
-              <input
-                value={brandName}
-                onChange={e => setBrandName(e.target.value)}
-                placeholder="luna clothing"
-                style={{ padding: '7px 10px', borderRadius: '4px', border: '1px solid var(--border)', fontSize: '13px', width: '200px' }}
-              />
-            </div>
-            <div>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>Email Signature</div>
-              <input
-                value={emailSignature}
-                onChange={e => setEmailSignature(e.target.value)}
-                placeholder="with care, luna"
-                style={{ padding: '7px 10px', borderRadius: '4px', border: '1px solid var(--border)', fontSize: '13px', width: '220px' }}
-              />
-            </div>
-            <button
-              onClick={saveIdentity}
-              disabled={savingIdentity}
-              style={{ alignSelf: 'flex-end', padding: '7px 14px', borderRadius: '4px', background: 'var(--accent)', color: 'white', fontWeight: '500', fontSize: '13px', cursor: savingIdentity ? 'not-allowed' : 'pointer' }}
-            >
-              {savingIdentity ? 'Saving...' : 'Save'}
-            </button>
-            {identityMsg && (
-              <span style={{ alignSelf: 'center', fontSize: '12px', color: identityMsg === 'Saved!' ? 'var(--success)' : 'var(--danger)' }}>
-                {identityMsg}
-              </span>
-            )}
-          </div>
-          <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '-10px', marginBottom: '16px' }}>
-            This is the name your customers see in chat and email replies. Default: Luna
-          </p>
-
-          <EmailForwardingSetup brandId={brand.id} returnTo="brands" />
-        </div>
-      )}
-    </div>
-  );
-}
+import { bad, Button, Empty, Field, LoadError, Notice, ok, Page, Result, Section, SkeletonRows, Status, Toggle } from '../components/ui';
+import { useBrand } from '../context/BrandContext';
+import { isEmailConnected, isShopifyConnected } from '../utils/brand';
+import { formatMoney, plural } from '../utils/format';
 
 export default function Brands() {
-  const [brand, setBrand] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [searchParams] = useSearchParams();
-  const gmailConnected = searchParams.get('gmail_connected');
-  const gmailEmail = searchParams.get('email');
-  const gmailError = searchParams.get('gmail_error');
+  const { brand, loading, error, refetch, invalidate } = useBrand();
+  return (
+    <Page narrow title="Store" description="How your store appears to customers, and the refund rules Luna follows.">
+      <GmailReturn />
+      {brand ? (
+        <>
+          <Connections brand={brand} />
+          <Identity key={`i${brand.id}`} brand={brand} onSaved={invalidate} />
+          <RefundPolicy key={`r${brand.id}`} brand={brand} onSaved={invalidate} />
+        </>
+      ) : (
+        <div className="panel">
+          {error ? <LoadError title="Your store didn't load" error={error} onRetry={refetch} />
+            : loading ? <SkeletonRows rows={4} />
+              : <Empty title="We couldn't find your store" action={<Button onClick={() => refetch()}>Check again</Button>}>This can happen right after signing up. If it keeps happening, <HelpContactLink context="Store: couldn't find store" />.</Empty>}
+        </div>
+      )}
+    </Page>
+  );
+}
 
-  useEffect(() => {
-    setLoading(true);
-    client.get('/api/brands').then(res => {
-      const d = res.data;
-      const list = Array.isArray(d) ? d : d?.brands || d?.data || [];
-      setBrand(list[0] || null);
-    }).catch(() => {
-      setError('Failed to load your store.');
-    }).finally(() => setLoading(false));
-  }, []);
+// Google sends people back here after they connect Gmail from this page.
+function GmailReturn() {
+  const [params, setParams] = useSearchParams();
+  const [back] = useState(() => ({ connected: params.get('gmail_connected') === '1', email: params.get('email'), error: params.get('gmail_error') }));
+  useEffect(() => { if (back.connected || back.error) setParams({}, { replace: true }); }, [back, setParams]);
+  if (!back.connected && !back.error) return null;
+  return (
+    <div className="section">
+      {back.error
+        ? <Notice tone="danger" title="Gmail wasn't connected" action={<Button size="sm" to="/settings?tab=email">Try again</Button>}>{gmailOAuthErrorMessage(back.error)}</Notice>
+        : <Notice tone="success" title="Gmail is connected for sending" action={<Button size="sm" to="/settings?tab=email">Finish email setup</Button>}>{back.email}</Notice>}
+    </div>
+  );
+}
+
+function Connections({ brand }) {
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState(null);
+  const shopify = isShopifyConnected(brand);
+  const email = isEmailConnected(brand);
+
+  const test = async () => {
+    setTesting(true);
+    setResult(null);
+    try {
+      const { data } = await client.post(`/api/brands/${brand.id}/test-connection`);
+      setResult(data?.success ? ok('Shopify is connected and responding.') : bad(data?.error || "Shopify didn't respond. Try reconnecting in Settings."));
+    } catch (err) {
+      setResult(bad(err, "We couldn't check the connection. Please try again."));
+    } finally {
+      setTesting(false);
+    }
+  };
 
   return (
-    <div style={{ padding: '24px' }}>
-      <div style={{ marginBottom: '20px' }}>
-        <h2 style={{ fontSize: '18px', fontWeight: '600', color: 'var(--text-primary)', margin: 0 }}>Your Shopify store</h2>
-        <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '4px 0 0' }}>
-          Identity, refund policy, and connections for the AI agent working your inbox.
-        </p>
-      </div>
-
-      {gmailConnected === '1' && (
-        <div style={{ padding: '12px 16px', background: 'var(--success-light)', border: '1px solid var(--success)', borderRadius: '6px', color: 'var(--success)', fontSize: '13px', marginBottom: '16px' }}>
-          ✓ Gmail send access connected{gmailEmail ? `: ${gmailEmail}` : ''}
-        </div>
-      )}
-      {gmailError && (
-        <div style={{ padding: '12px 16px', background: 'var(--danger-light)', border: '1px solid #FCA5A5', borderRadius: '6px', color: 'var(--danger)', fontSize: '13px', marginBottom: '16px', lineHeight: '1.5' }}>
-          <div style={{ fontWeight: '600', marginBottom: '4px' }}>Gmail connection failed</div>
-          {gmailOAuthErrorMessage(gmailError)}{' '}
-          <Link to="/settings" style={{ color: 'var(--danger)', fontWeight: '600', textDecoration: 'underline' }}>
-            Go to Settings to try again →
-          </Link>
-        </div>
-      )}
-      {error && (
-        <div style={{ padding: '14px 16px', background: 'var(--danger-light)', border: '1px solid #FCA5A5', borderRadius: '6px', color: 'var(--danger)', fontSize: '13px', marginBottom: '16px' }}>
-          {error}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="skeleton" style={{ height: '80px', borderRadius: '6px' }} />
-      ) : brand ? (
-        <StoreCard brand={brand} highlightGmail={gmailConnected === '1'} />
-      ) : (
-        <div style={{ padding: '48px', textAlign: 'center', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg-primary)' }}>
-          <div style={{ fontWeight: '600', marginBottom: '6px' }}>We couldn't find your store</div>
-          <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-            This can happen briefly right after signup. Try refreshing. If it persists,{' '}
-            <HelpContactLink variant="inline" context="Store: couldn't find store" label="contact support" />.
+    <Section title="Connections">
+      <div className="panel">
+        <div className="list">
+          <div className="is-wrap">
+            <div className="grow"><div className="row"><span className="list-title">Shopify</span><Status tone={shopify ? 'success' : 'warning'}>{shopify ? 'Connected' : 'Not connected'}</Status></div><div className="list-sub">{shopify ? brand.shopify_shop_name || brand.shopify_domain : 'Luna needs this to look up orders.'}</div></div>
+            <div className="row">{shopify && <Button size="sm" variant="ghost" onClick={test} loading={testing}>Test connection</Button>}<Button size="sm" to="/settings?tab=shopify">{shopify ? 'Manage' : 'Connect'}</Button></div>
+          </div>
+          <div className="is-wrap">
+            <div className="grow"><div className="row"><span className="list-title">Support email</span><Status tone={email ? 'success' : 'warning'}>{email ? 'Connected' : 'Not connected'}</Status></div><div className="list-sub">{brand.gmail_send_email || brand.support_email || (email ? 'Connected through Gmail' : 'Luna needs this to answer customer emails.')}</div></div>
+            <Button size="sm" to="/settings?tab=email">{email ? 'Manage' : 'Connect'}</Button>
           </div>
         </div>
-      )}
-    </div>
+        {result && <div className="panel-pad" style={{ borderTop: '1px solid var(--line)' }}><Result value={result} onDismiss={() => setResult(null)} /></div>}
+      </div>
+    </Section>
+  );
+}
+
+function useForm(initial) {
+  const [form, setForm] = useState(initial);
+  const [saved, setSaved] = useState(initial);
+  return {
+    form,
+    dirty: Object.keys(form).some((k) => form[k] !== saved[k]),
+    set: (key) => (e) => setForm((f) => ({ ...f, [key]: e?.target ? e.target.value : e })),
+    markSaved: () => setSaved(form),
+  };
+}
+
+function Identity({ brand, onSaved }) {
+  const { form, set, dirty, markSaved } = useForm({ name: brand.name || '', agent_name: brand.agent_name || 'Luna', email_signature: brand.email_signature || '' });
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState(null);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setResult(null);
+    try {
+      await client.put(`/api/brands/${brand.id}`, form);
+      markSaved();
+      onSaved();
+      setResult(ok('Saved.'));
+    } catch (err) {
+      setResult(bad(err, "Your changes weren't saved. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Section title="What customers see">
+      <form className="panel" onSubmit={save}>
+        <div className="panel-pad stack">
+          <div className="form-grid">
+            <Field label="Store name"><input className="input" required value={form.name} onChange={set('name')} /></Field>
+            <Field label="Assistant name" hint="Shown in chat and email replies"><input className="input" maxLength={20} value={form.agent_name} onChange={set('agent_name')} /></Field>
+            <Field className="full" label="Email signature"><input className="input" placeholder="With care, Luna" value={form.email_signature} onChange={set('email_signature')} /></Field>
+          </div>
+          <Result value={result} onDismiss={() => setResult(null)} />
+        </div>
+        <div className="panel-foot"><Button variant="primary" type="submit" loading={saving} disabled={!dirty}>Save</Button></div>
+      </form>
+    </Section>
+  );
+}
+
+const parseIds = (text) => text.split(',').map((x) => x.trim()).filter(Boolean);
+const areIds = (text) => parseIds(text).every((x) => /^\d+$/.test(x));
+
+function RefundPolicy({ brand, onSaved }) {
+  const { form, set, dirty, markSaved } = useForm({ return_policy_days: String(brand.return_policy_days ?? 30), exclude_digital_products: !!brand.exclude_digital_products, refund_notes: brand.refund_notes || '' });
+  const [lists, setLists] = useState({}); // only what has been edited
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState(null);
+  const base = `/api/v2/brands/${brand.id}/refund-policy`;
+  const stored = useQuery({
+    queryKey: ['refund-exclusions', brand.id],
+    queryFn: async () => {
+      const [products, collections] = await Promise.all([client.get(`${base}/excluded-products`), client.get(`${base}/excluded-collections`)]);
+      return { products: (products.data?.ids || []).join(', '), collections: (collections.data?.ids || []).join(', ') };
+    },
+  });
+  const listValue = (key) => lists[key] ?? stored.data?.[key] ?? '';
+  const changedLists = ['products', 'collections'].filter((k) => lists[k] !== undefined && lists[k] !== stored.data?.[k]);
+  const days = Number(form.return_policy_days);
+  const validDays = form.return_policy_days !== '' && Number.isInteger(days) && days >= 0;
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!validDays || !changedLists.every((k) => areIds(lists[k]))) return;
+    setSaving(true);
+    setResult(null);
+    try {
+      // Each list is sent only if it loaded and was edited. Saving a list that
+      // never loaded would replace the real one with nothing.
+      await Promise.all([
+        dirty && client.patch(`/api/v2/brands/${brand.id}`, { ...form, return_policy_days: days }),
+        ...changedLists.map((k) => client.put(`${base}/excluded-${k}`, { ids: parseIds(lists[k]).map(Number) })),
+      ]);
+      markSaved();
+      await stored.refetch();
+      setLists({});
+      onSaved();
+      setResult(ok('Refund rules saved.'));
+    } catch (err) {
+      setResult(bad(err, "Some of your refund rules weren't saved. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const idField = (key, label) => (
+    <Field label={label} hint={stored.error ? "These didn't load, so they can't be changed right now." : 'Shopify IDs, separated by commas'} error={areIds(listValue(key)) ? undefined : 'Use numbers only, separated by commas.'}>
+      <input className="input num" disabled={!stored.data} placeholder={stored.isPending ? 'Loading' : 'None'} value={listValue(key)} onChange={(e) => setLists((l) => ({ ...l, [key]: e.target.value }))} />
+    </Field>
+  );
+
+  return (
+    <Section title="Refund rules" description="Luna checks these before she prepares a refund.">
+      <form className="panel" onSubmit={save}>
+        <div className="panel-pad stack">
+          <Field label="Return window (days)" error={validDays ? undefined : 'Enter a whole number of days.'} hint={validDays ? (days === 0 ? 'No returns accepted' : `Customers can ask within ${plural(days, 'day')}`) : undefined}><input className="input num" style={{ maxWidth: 120 }} type="number" min="0" step="1" value={form.return_policy_days} onChange={set('return_policy_days')} /></Field>
+          <Toggle title="Don't refund digital products" description="Luna will tell customers these can't be returned." checked={form.exclude_digital_products} onChange={set('exclude_digital_products')} />
+          <div className="form-grid">{idField('products', 'Products that are final sale')}{idField('collections', 'Collections that are final sale')}</div>
+          <Field label="Anything else Luna should know about refunds"><textarea className="input" rows={3} value={form.refund_notes} onChange={set('refund_notes')} /></Field>
+          {brand.auto_approve_threshold != null && <p className="small muted">Auto-approve limit on this account: {formatMoney(brand.auto_approve_threshold)}</p>}
+          <Result value={result} onDismiss={() => setResult(null)} />
+        </div>
+        <div className="panel-foot"><Button variant="primary" type="submit" loading={saving} disabled={!dirty && !changedLists.length}>Save</Button></div>
+      </form>
+    </Section>
   );
 }

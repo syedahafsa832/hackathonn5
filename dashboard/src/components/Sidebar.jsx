@@ -1,210 +1,121 @@
-import { useState, useEffect } from 'react';
-import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Inbox, ShieldAlert, Store, Settings, ShieldQuestion, ShieldCheck, ChevronLeft, ChevronRight, Zap, Star, Sparkles, GraduationCap, ClipboardCheck, FlaskConical } from 'lucide-react';
-import { useEscalations, useActions, useQuarantineCount, useMe } from '../hooks/useApi';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
+import {
+  ClipboardCheck, CreditCard, FlaskConical, GraduationCap, House, Inbox, LifeBuoy, LogOut, MailWarning,
+  MessageSquareHeart, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Store, UserRound, UserRoundCheck, Workflow, X,
+} from 'lucide-react';
+import { useActions, useEscalations, useMe, useQuarantineCount, useTickets } from '../hooks/useApi';
+import { useAuth } from '../hooks/useAuth';
+import { buildMailto } from './HelpContactLink';
+import Avatar from './Avatar';
+import { Wordmark } from './ui';
 
-// Simplified information architecture: Home / Inbox / Luna / Automation /
-// Store are the five things a merchant actually needs day to day. Nothing
-// here deletes a route or rebuilds a page - every item still points at the
-// exact same existing route/component. "Luna" points at the existing
-// /training page (its own "Teach Luna" lifecycle view) rather than a new
-// page. Escalations/Quarantine/"Review Luna's Work"/Customer Voice move to
-// a visually secondary group (not gone, just no longer equal-weight with
-// the five core destinations) per the "don't keep these as major
-// top-level items" simplification.
-const PRIMARY_NAV = [
-  { path: '/dashboard', label: 'Home', icon: LayoutDashboard },
-  { path: '/tickets', label: 'Inbox', icon: Inbox, badge: true },
-  { path: '/training', label: 'Luna', icon: GraduationCap },
-  { path: '/sandbox', label: 'Test Luna', icon: FlaskConical },
-  { path: '/automation', label: 'Automation', icon: Sparkles },
-  { path: '/brands', label: 'Store', icon: Store },
+// Grouped by what a merchant is doing: running support, improving Luna,
+// reading results, then setup. Only work that is waiting for a person gets a
+// filled badge.
+const NAV = [
+  { items: [
+    { to: '/dashboard', label: 'Home', icon: House },
+    { to: '/tickets', label: 'Inbox', icon: Inbox, count: 'unread' },
+    { to: '/actions', label: 'Needs you', icon: UserRoundCheck, count: 'waiting', alert: true },
+  ] },
+  { label: 'Luna', items: [
+    { to: '/training', label: 'Training', icon: GraduationCap },
+    { to: '/review', label: 'Review replies', icon: ClipboardCheck },
+    { to: '/automation', label: 'Automation', icon: Workflow },
+    { to: '/sandbox', label: 'Practice store', icon: FlaskConical },
+  ] },
+  { label: 'Customers', items: [
+    { to: '/customer-voice', label: 'Feedback', icon: MessageSquareHeart },
+    { to: '/quarantine', label: 'Held emails', icon: MailWarning, count: 'held' },
+  ] },
+  { label: 'Setup', items: [
+    { to: '/brands', label: 'Store', icon: Store },
+    { to: '/settings', label: 'Settings', icon: Settings },
+  ] },
 ];
 
-const SECONDARY_NAV = [
-  { path: '/actions', label: 'Escalations', icon: ShieldAlert, escalationsBadge: true },
-  { path: '/quarantine', label: 'Safety', icon: ShieldQuestion, quarantineBadge: true },
-  { path: '/review', label: "Review Luna's Work", icon: ClipboardCheck },
-  { path: '/customer-voice', label: 'Customer Voice', icon: Star },
-  { path: '/settings', label: 'Settings', icon: Settings },
-  { path: '/upgrade', label: 'Upgrade', icon: Zap },
-];
+const countUnread = (tickets) => tickets.filter((t) => t.unread_count > 0).length;
 
-const COLLAPSE_KEY = 'resolv_sidebar_collapsed';
-const EXPANDED_WIDTH = '220px';
-const COLLAPSED_WIDTH = '64px';
-
-export default function Sidebar({ mobileOpen, onCloseMobile }) {
+export default function Sidebar({ collapsed = false, onToggle, onClose }) {
   const { data: escalations = [] } = useEscalations();
   const { data: actions = [] } = useActions('pending');
-  const { data: quarantineCount = 0 } = useQuarantineCount();
-  const { data: me } = useMe();
-  const pendingCount = actions.length + escalations.length;
-
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === 'true');
-
-  // .layout-main's CSS reads var(--sidebar-width) for its margin-left, so
-  // updating the variable here keeps the main content in sync without
-  // Layout.jsx needing to know anything about collapse state.
-  useEffect(() => {
-    document.documentElement.style.setProperty('--sidebar-width', collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH);
-    localStorage.setItem(COLLAPSE_KEY, String(collapsed));
-  }, [collapsed]);
-
-  const secondaryItems = me?.is_super_admin
-    ? [...SECONDARY_NAV, { path: '/admin', label: 'Admin', icon: ShieldCheck }]
-    : SECONDARY_NAV;
-
-  const renderNavItem = ({ path, label, icon: Icon, badge, escalationsBadge, quarantineBadge, state }, onLinkClick, isCollapsed, dimmed) => {
-    const count = badge ? pendingCount : escalationsBadge ? escalations.length : quarantineBadge ? quarantineCount : 0;
-    return (
-      <NavLink
-        key={label}
-        to={path}
-        state={state}
-        end={path === '/settings' && !state}
-        onClick={onLinkClick}
-        title={isCollapsed ? label : undefined}
-        style={({ isActive }) => ({
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: isCollapsed ? 'center' : 'flex-start',
-          gap: '10px',
-          height: '36px',
-          padding: isCollapsed ? '0' : (isActive ? '0 12px 0 10px' : '0 12px'),
-          margin: isCollapsed ? '2px 10px' : '2px 8px',
-          borderRadius: '6px',
-          textDecoration: 'none',
-          fontWeight: '500',
-          fontSize: dimmed ? '13px' : '14px',
-          color: isActive ? '#0E7490' : (dimmed ? '#94A3B8' : '#475569'),
-          background: isActive ? '#ECFEFF' : 'transparent',
-          borderLeft: !isCollapsed && isActive ? '2px solid #06B6D4' : 'none',
-          transition: 'all 0.1s',
-        })}
-        onMouseEnter={e => { if (!e.currentTarget.classList.contains('active')) { e.currentTarget.style.background = '#F1F5F9'; e.currentTarget.style.color = '#0F172A'; } }}
-        onMouseLeave={e => { if (!e.currentTarget.classList.contains('active')) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = dimmed ? '#94A3B8' : '#475569'; } }}
-      >
-        <Icon size={dimmed ? 14 : 16} />
-        {!isCollapsed && <span style={{ flex: 1 }}>{label}</span>}
-        {count > 0 && (
-          <span style={{
-            background: badge ? '#06B6D4' : '#F59E0B',
-            color: 'white',
-            borderRadius: '10px',
-            fontSize: '11px',
-            fontWeight: '600',
-            padding: isCollapsed ? '0' : '1px 6px',
-            minWidth: isCollapsed ? '8px' : '18px',
-            height: isCollapsed ? '8px' : 'auto',
-            textAlign: 'center',
-            position: isCollapsed ? 'absolute' : 'static',
-            top: isCollapsed ? '2px' : 'auto',
-            right: isCollapsed ? '6px' : 'auto',
-          }}>
-            {isCollapsed ? '' : count}
-          </span>
-        )}
-      </NavLink>
-    );
-  };
-
-  const renderContent = (onLinkClick, isCollapsed) => (
-    <>
-      <div style={{
-        height: '56px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: isCollapsed ? 'center' : 'flex-start',
-        padding: isCollapsed ? '0' : '0 20px',
-        borderBottom: '1px solid #E4E4E7',
-        flexShrink: 0,
-      }}>
-        <span style={{ fontWeight: '700', fontSize: '17px', letterSpacing: '-0.3px' }}>
-          <span style={{ color: '#06B6D4' }}>t</span>
-          {!isCollapsed && <span style={{ color: '#0F172A' }}>Resolv</span>}
-        </span>
-      </div>
-
-      <nav style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 0', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-        {PRIMARY_NAV.map(item => renderNavItem(item, onLinkClick, isCollapsed, false))}
-
-        {!isCollapsed && (
-          <div style={{ margin: '10px 20px 4px', fontSize: '11px', fontWeight: '600', color: '#CBD5E1', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            More
-          </div>
-        )}
-        {isCollapsed && <div style={{ height: '1px', background: '#E4E4E7', margin: '6px 16px' }} />}
-        {secondaryItems.map(item => renderNavItem(item, onLinkClick, isCollapsed, true))}
-      </nav>
-
-      {!isCollapsed && (
-        <div style={{ padding: '12px 20px', borderTop: '1px solid #E4E4E7', fontSize: '11px', color: '#94A3B8' }}>
-          tResolv v1.0
-        </div>
-      )}
-
-      {/* Collapse toggle — desktop only, not shown on the mobile overlay */}
-      {onLinkClick === undefined && (
-        <button
-          onClick={() => setCollapsed(c => !c)}
-          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px',
-            height: '36px',
-            margin: isCollapsed ? '4px 10px 10px' : '4px 8px 10px',
-            borderRadius: '6px',
-            border: '1px solid #E4E4E7',
-            background: 'white',
-            color: '#64748B',
-            cursor: 'pointer',
-            fontSize: '12px',
-            fontWeight: '500',
-          }}
-        >
-          {isCollapsed ? <ChevronRight size={14} /> : <><ChevronLeft size={14} /> Collapse</>}
-        </button>
-      )}
-    </>
-  );
-
-  const asideStyle = {
-    width: collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH,
-    flexShrink: 0,
-    background: '#FAFAFA',
-    borderRight: '1px solid #E4E4E7',
-    height: '100vh',
-    flexDirection: 'column',
-    transition: 'width 0.15s ease',
-  };
+  const { data: held = 0 } = useQuarantineCount();
+  const { data: unread = 0 } = useTickets({ select: countUnread });
+  const counts = { unread, held, waiting: actions.length + escalations.length };
 
   return (
-    <>
-      {/* Desktop sidebar — hidden under 768px via .app-sidebar */}
-      <aside className="app-sidebar" style={{ ...asideStyle, position: 'fixed', top: 0, left: 0, zIndex: 100 }}>
-        {renderContent(undefined, collapsed)}
-      </aside>
+    <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
+      <div className="sidebar-head">
+        {!collapsed && <Link to="/dashboard" aria-label="tResolv home" style={{ textDecoration: 'none' }}><Wordmark /></Link>}
+        {onClose
+          ? <button type="button" className="icon-btn" aria-label="Close menu" onClick={onClose}><X size={18} /></button>
+          : (
+            <button type="button" className="icon-btn" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggle}>
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+          )}
+      </div>
+      <nav aria-label="Main">
+        {NAV.map((group) => (
+          <div key={group.label || 'main'}>
+            {group.label && <div className="nav-label">{group.label}</div>}
+            {group.items.map(({ to, label, icon: Icon, count, alert }) => (
+              <NavLink key={to} to={to} className="nav-link" title={collapsed ? label : undefined} aria-label={collapsed ? label : undefined} onClick={onClose}>
+                <Icon size={17} strokeWidth={1.8} aria-hidden />
+                {!collapsed && <span className="grow truncate">{label}</span>}
+                {counts[count] > 0 && <span className={`nav-count${alert ? ' is-alert' : ''}`}>{counts[count] > 99 ? '99+' : counts[count]}</span>}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <AccountMenu collapsed={collapsed} onNavigate={onClose} />
+    </aside>
+  );
+}
 
-      {/* Mobile overlay sidebar — always full width/labels regardless of desktop collapse state */}
-      {mobileOpen && (
-        <div
-          className="mobile-sidebar-overlay open"
-          style={{ position: 'fixed', inset: 0, zIndex: 200 }}
-        >
-          <div
-            style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)' }}
-            onClick={onCloseMobile}
-          />
-          <aside style={{ ...asideStyle, width: EXPANDED_WIDTH, position: 'absolute', top: 0, left: 0, bottom: 0, height: '100%', display: 'flex' }}>
-            {renderContent(onCloseMobile, false)}
-          </aside>
+// team_role is "admin" for the account owner, so only invited people see a role.
+const TEAM_ROLES = { team_member: 'Team member', viewer: 'Viewer' };
+
+function AccountMenu({ collapsed, onNavigate }) {
+  const { data: me } = useMe();
+  const { logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (e.key === 'Escape' || (e.type === 'mousedown' && !ref.current.contains(e.target))) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+
+  const name = me?.company_name || me?.email || 'Your account';
+  const role = TEAM_ROLES[me?.team_role];
+  const choose = () => { setOpen(false); onNavigate?.(); };
+
+  return (
+    <div className="sidebar-foot" ref={ref}>
+      {open && (
+        <div className="menu" style={{ bottom: 'calc(100% + 4px)', left: 10 }}>
+          <Link className="menu-item" to="/profile" onClick={choose}><UserRound size={16} />Profile</Link>
+          <Link className="menu-item" to="/upgrade" onClick={choose}><CreditCard size={16} />Plan and billing</Link>
+          {me?.is_super_admin && <Link className="menu-item" to="/admin" onClick={choose}><ShieldCheck size={16} />Admin</Link>}
+          <a className="menu-item" href={buildMailto('tResolv dashboard')}><LifeBuoy size={16} />Email support</a>
+          <button type="button" className="menu-item" onClick={logout}><LogOut size={16} />Sign out</button>
         </div>
       )}
-    </>
+      <button type="button" className="account-btn" aria-expanded={open} aria-label="Account menu" onClick={() => setOpen(!open)}>
+        <Avatar name={me?.company_name} email={me?.email} size={26} />
+        {!collapsed && (
+          <span className="grow">
+            <span className="truncate" style={{ display: 'block', fontWeight: 500, lineHeight: 1.3 }}>{name}</span>
+            {role && <span className="small muted">Team account, {role}</span>}
+          </span>
+        )}
+      </button>
+    </div>
   );
 }

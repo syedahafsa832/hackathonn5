@@ -1,384 +1,200 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import client, { extractErrorMessage } from '../api/client';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, ExternalLink } from 'lucide-react';
+import client from '../api/client';
 import GmailUnverifiedNotice from './GmailUnverifiedNotice';
+import { bad, Button, CopyButton, LoadError, Notice, Result, Segmented, SkeletonRows, Status } from './ui';
 
+// Must match the version the backend records. Changing the wording of the
+// notice below means changing both.
 const EMAIL_AI_PROCESSING_CONSENT_VERSION = '2026-11-28-v1';
+const GMAIL_FORWARDING_URL = 'https://mail.google.com/mail/u/0/#settings/fwdandpop';
+const PRIVACY_URL = 'https://www.tresolv.online/privacy';
 
-const buttonStyle = {
-  padding: '7px 12px',
-  border: '1px solid var(--border)',
-  borderRadius: '4px',
-  background: 'var(--bg-primary)',
-  color: 'var(--text-primary)',
-  fontSize: '12px',
-  fontWeight: 600,
-  cursor: 'pointer',
-};
-
-export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onComplete }) {
-  const [status, setStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
+/**
+ * Five steps, one open at a time. Each step's tick comes from what the server
+ * reports, never from a button having been pressed.
+ */
+export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onContinue, onSkip }) {
+  const queryClient = useQueryClient();
+  const base = `/api/brands/${brandId}/email-forwarding`;
   const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [emailDataConsent, setEmailDataConsent] = useState(false);
-  const hasLoadedRef = useRef(false);
+  const [result, setResult] = useState(null);
 
-  // Refresh in place after the first load. The old implementation replaced
-  // the entire setup card with a loading message on every click, making the
-  // confirmation button look unresponsive and causing the layout to jump.
-  const refresh = useCallback(async ({ manual = false } = {}) => {
-    if (!hasLoadedRef.current) setLoading(true);
-    if (manual) {
-      setChecking(true);
-      setMessage('');
-      setError('');
-    }
+  const query = useQuery({
+    queryKey: ['email-forwarding', brandId],
+    queryFn: async () => (await client.get(`${base}/status`)).data,
+    staleTime: 0,
+    // Google's confirmation arrives on its own, so look for it while waiting.
+    refetchInterval: ({ state: { data: s } }) => (s?.forwarding_address && !s.verified && !s.verification_code && !s.verification_link ? 12_000 : false),
+  });
+  const s = query.data;
 
-    try {
-      const response = await client.get('/api/brands/' + brandId + '/email-forwarding/status');
-      setStatus(response.data);
-      return response.data;
-    } catch (err) {
-      // Automatic background checks should not flash errors. Show an error
-      // for the initial load and for an explicit user-requested check.
-      if (!hasLoadedRef.current || manual) {
-        setError(extractErrorMessage(err, 'Could not load forwarding status.'));
-      }
-      return null;
-    } finally {
-      hasLoadedRef.current = true;
-      setLoading(false);
-      if (manual) setChecking(false);
-    }
-  }, [brandId]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const codeReady = !!status?.verification_code;
-  const linkReady = !!status?.verification_link;
-  const hasAddress = !!status?.forwarding_address;
-
-  const ensureEmailDataConsent = async () => {
-    if (status?.ai_processing_consent_recorded) return true;
-    if (!emailDataConsent) {
-      throw new Error('Please review and accept the email processing notice before continuing.');
-    }
-    await client.post('/api/brands/' + brandId + '/email-forwarding/consent', {
-      accepted: true,
-      policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION,
-    });
-    const updated = await refresh();
-    if (!updated?.ai_processing_consent_recorded) {
-      throw new Error('Consent could not be confirmed. Refresh and try again.');
-    }
-    setEmailDataConsent(false);
-    return true;
-  };
-
-  // Keep checking for Google's confirmation in the background while the
-  // setup card is open. Merchants no longer need to guess whether the
-  // "Check" button worked or repeatedly click it.
-  useEffect(() => {
-    if (!hasAddress || status?.verified || codeReady || linkReady) return undefined;
-
-    const intervalId = window.setInterval(() => {
-      refresh();
-    }, 12000);
-
-    return () => window.clearInterval(intervalId);
-  }, [hasAddress, status?.verified, codeReady, linkReady, refresh]);
-
-  const setup = async () => {
+  const run = async (work, fallback) => {
     setBusy(true);
-    setMessage('');
-    setError('');
+    setResult(null);
     try {
-      await client.post('/api/brands/' + brandId + '/email-forwarding/setup');
-      const updated = await refresh();
-      if (updated) setMessage('Your private forwarding address is ready.');
+      await work();
     } catch (err) {
-      setError(extractErrorMessage(err, 'Could not create the forwarding address.'));
+      setResult(bad(err, fallback));
     } finally {
       setBusy(false);
     }
   };
+  const reload = async () => (await query.refetch()).data;
 
-  const saveEmailDataConsent = async () => {
-    setBusy(true);
-    setMessage('');
-    setError('');
-    try {
-      await client.post('/api/brands/' + brandId + '/email-forwarding/consent', {
-      accepted: true,
-      policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION,
-    });
-      const updated = await refresh();
-      if (!updated?.ai_processing_consent_recorded) {
-        throw new Error('Consent could not be confirmed. Refresh and try again.');
-      }
-      setEmailDataConsent(false);
-      setMessage('Consent recorded. You can now finish Gmail forwarding setup.');
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not record email processing consent.'));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const createAddress = () => run(async () => { await client.post(`${base}/setup`); await reload(); }, "We couldn't create your forwarding address. Please try again.");
+  const saveConsent = () => run(async () => {
+    await client.post(`${base}/consent`, { accepted: true, policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION });
+    if (!(await reload())?.ai_processing_consent_recorded) throw new Error("We couldn't confirm that your agreement was saved. Please try again.");
+  }, "We couldn't save your agreement. Please try again.");
+  const confirmAddress = () => run(async () => {
+    await client.post(`${base}/confirm`);
+    if (!(await reload())?.verified) setResult({ tone: 'info', text: "We've noted that. Google hasn't confirmed the address yet, so give it a moment and check again." });
+  }, "We couldn't confirm the address. Please try again.");
+  const connectGmail = () => run(async () => {
+    const { data } = await client.get(`/api/brands/${brandId}/gmail/send-auth-url`, { params: { return_to: returnTo } });
+    window.location.href = data.auth_url;
+  }, "We couldn't open Google's sign-in. Please try again.");
+  const activate = () => run(async () => {
+    await client.post(`${base}/activate`);
+    await reload();
+    queryClient.invalidateQueries({ queryKey: ['brands'] });
+    queryClient.invalidateQueries({ queryKey: ['gmail-status'] });
+  }, "We couldn't turn on email support. Please try again.");
 
-  const connectSendOnly = async () => {
-    setBusy(true);
-    setMessage('');
-    setError('');
-    try {
-      await ensureEmailDataConsent();
-      const response = await client.get('/api/brands/' + brandId + '/gmail/send-auth-url', {
-        params: { return_to: returnTo },
-      });
-      window.location.href = response.data.auth_url;
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not start Gmail send-only authorization.'));
-      setBusy(false);
-    }
-  };
+  if (!s) return query.error ? <LoadError title="Email setup didn't load" error={query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={4} />;
 
-  const activateForwarding = async () => {
-    setBusy(true);
-    setMessage('');
-    setError('');
-    try {
-      await ensureEmailDataConsent();
-      await client.post('/api/brands/' + brandId + '/email-forwarding/activate');
-      const updated = await refresh();
-      setMessage(updated ? 'Email forwarding is now active.' : 'Forwarding was activated. Refresh the status to confirm.');
-      if (onComplete) onComplete();
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not activate forwarding.'));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const steps = [
+    { title: 'Create your private address', done: !!s.forwarding_address, summary: <AddressBox address={s.forwarding_address} />, body: <CreateStep busy={busy} onCreate={createAddress} /> },
+    { title: 'Agree to how emails are processed', done: !!s.ai_processing_consent_recorded, summary: <span>Agreed. You can read the <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a> at any time.</span>, body: <ConsentStep busy={busy} onAgree={saveConsent} /> },
+    { title: 'Confirm the address with Google', done: !!s.verified, summary: 'Google confirmed your address.', body: <VerifyStep status={s} busy={busy} checking={query.isFetching} onCheck={reload} onConfirm={confirmAddress} /> },
+    { title: 'Let Luna reply from your Gmail', done: !!s.gmail_send_connected, summary: s.gmail_email ? `Replies are sent from ${s.gmail_email}.` : 'Gmail is connected for sending.', body: <SendStep busy={busy} onConnect={connectGmail} /> },
+    { title: 'Turn on forwarding', done: s.ingestion_mode === 'forwarding', summary: 'New support emails are coming to tResolv.', body: <ForwardStep address={s.forwarding_address} busy={busy} onActivate={activate} /> },
+  ];
+  const current = steps.findIndex((step) => !step.done);
 
-  const confirmForwarding = async () => {
-    setBusy(true);
-    setMessage('');
-    setError('');
-    try {
-      await client.post('/api/brands/' + brandId + '/email-forwarding/confirm');
-      const updated = await refresh();
-      if (updated?.verified) {
-        setMessage('Google confirmed your forwarding address. One step left: connect Gmail to send replies.');
-      } else {
-        setMessage('Confirmation submitted. Refreshing your status…');
-      }
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not confirm forwarding.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyAddress = async () => {
-    try {
-      await navigator.clipboard.writeText(status.forwarding_address);
-      setCopied(true);
-      setMessage('Forwarding address copied.');
-      setError('');
-    } catch {
-      setError('Clipboard access failed. Select and copy the address manually.');
-    }
-  };
+  if (current === -1) {
+    return (
+      <div className="stack">
+        <Notice tone="success" title="Customer email is connected">New support emails come to tResolv, and replies go out from {s.gmail_email || 'your Gmail'}. Your inbox stays in Gmail. We can send email, not read your mailbox.</Notice>
+        <AddressBox address={s.forwarding_address} />
+        {onContinue && <div><Button variant="primary" onClick={onContinue}>Continue</Button></div>}
+      </div>
+    );
+  }
 
   return (
-    <section style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--border)' }} aria-busy={loading || busy || checking}>
-      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-        Receive customer support emails
-      </div>
-      <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.55, margin: '0 0 12px' }}>
-        tResolv receives support emails through a private forwarding address. Your Gmail inbox stays in Gmail. The Google connection below is used only to send replies; it does not read your mailbox.
+    <div>
+      <p className="small muted" style={{ marginBottom: 16 }} aria-live="polite">{steps.filter((x) => x.done).length} of {steps.length} done. Your progress is saved, so you can leave and come back.</p>
+      <ol className="guide">
+        {steps.map((step, i) => (
+          <li key={step.title} className={step.done ? 'is-done' : i === current ? 'is-current' : 'is-todo'} aria-current={i === current ? 'step' : undefined}>
+            <span className="guide-mark">{step.done ? <Check size={14} aria-label="Done" /> : i + 1}</span>
+            <h3>{step.title}</h3>
+            {step.done && <div className="small muted">{step.summary}</div>}
+            {i === current && <div className="guide-body stack">{step.body}<Result value={result} onDismiss={() => setResult(null)} /></div>}
+          </li>
+        ))}
+      </ol>
+      {onSkip && <Button variant="ghost" onClick={onSkip}>Finish this later</Button>}
+    </div>
+  );
+}
+
+function AddressBox({ address }) {
+  return <div className="copy-box" style={{ marginTop: 4 }}><code>{address}</code><CopyButton text={address} label="Copy address" /></div>;
+}
+
+function CreateStep({ busy, onCreate }) {
+  return (
+    <>
+      <p>Customer emails reach Luna through a private tResolv address. Your inbox stays in Gmail, and we never read it.</p>
+      <div><Button variant="primary" onClick={onCreate} loading={busy}>Create my address</Button></div>
+    </>
+  );
+}
+
+function ConsentStep({ busy, onAgree }) {
+  const [agreed, setAgreed] = useState(false);
+  return (
+    <>
+      <p className="small">
+        When you activate email support, you instruct tResolv to receive the customer messages you forward, store them as support tickets, and process their contents to classify requests, retrieve relevant store information, and prepare replies. For forwarded email content, tResolv uses Cloudflare Workers AI, Mistral AI, and Groq. This email content is not routed to DeepSeek or OpenRouter and is not used by tResolv to train generalized AI models. These providers may retain limited request data under their own security and service policies. Read the <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>.
       </p>
+      <label className="choice">
+        <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+        <span>I am authorised to connect this store and instruct tResolv to receive, store, and process the customer emails I forward for the email-support features described above.</span>
+      </label>
+      <div><Button variant="primary" onClick={onAgree} loading={busy} disabled={!agreed}>Agree and continue</Button></div>
+    </>
+  );
+}
 
-      {loading ? (
-        <div role="status" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Checking forwarding setup…</div>
+function VerifyStep({ status, busy, checking, onCheck, onConfirm }) {
+  const { verification_code: code, verification_link: link } = status;
+  if (code || link) {
+    return (
+      <>
+        <Notice tone="success" title="Google's confirmation has arrived">Use it to finish adding the address, then come back here.</Notice>
+        {code && <div><div className="field-label">Enter this code in Gmail</div><div className="copy-box"><code style={{ fontSize: 18, letterSpacing: '.06em' }}>{code}</code><CopyButton text={code} label="Copy code" /></div></div>}
+        {link && <div><Button href={link} target="_blank" rel="noopener noreferrer" icon={ExternalLink}>Open Google's confirmation page</Button></div>}
+        <div><Button variant="primary" onClick={onConfirm} loading={busy}>I've confirmed it with Google</Button></div>
+      </>
+    );
+  }
+  return (
+    <>
+      <ol className="steps">
+        <li>Open Gmail's forwarding settings, in the inbox your customers write to.</li>
+        <li>Choose <strong>Add a forwarding address</strong> and paste your tResolv address.</li>
+        <li>Click <strong>Next</strong>, then <strong>Proceed</strong>, then <strong>OK</strong>.</li>
+        <li>Come back to this page. Google's confirmation is sent to tResolv, not to your inbox.</li>
+      </ol>
+      <div className="row">
+        <Button variant="primary" href={GMAIL_FORWARDING_URL} target="_blank" rel="noreferrer" icon={ExternalLink}>Open Gmail settings</Button>
+        <CopyButton text={status.forwarding_address} label="Copy address" />
+      </div>
+      <div className="notice is-neutral" role="status">
+        <span className="spinner" aria-hidden />
+        <div className="grow">{checking ? "Checking for Google's confirmation." : "Waiting for Google's confirmation. We keep checking while this page is open."} <button type="button" className="link-btn" onClick={onCheck} disabled={checking}>Check now</button></div>
+      </div>
+    </>
+  );
+}
+
+function SendStep({ busy, onConnect }) {
+  return (
+    <>
+      <p>Connect Gmail so customers get replies from your own address. We ask for permission to send only.</p>
+      <GmailUnverifiedNotice />
+      <div><Button variant="primary" onClick={onConnect} loading={busy}>Connect Gmail</Button></div>
+    </>
+  );
+}
+
+function ForwardStep({ address, busy, onActivate }) {
+  const [scope, setScope] = useState('all');
+  return (
+    <>
+      <p>The address is ready. Now tell Gmail which emails to send to it.</p>
+      <Segmented label="What this inbox receives" value={scope} onChange={setScope} items={[{ id: 'all', label: 'Only customer emails' }, { id: 'some', label: 'Personal mail too' }]} />
+      {scope === 'all' ? (
+        <ol className="steps">
+          <li>In Gmail's <a href={GMAIL_FORWARDING_URL} target="_blank" rel="noreferrer">forwarding settings</a>, select <strong>Forward a copy of incoming mail to</strong> and choose your tResolv address.</li>
+          <li>Next to it, choose <strong>Keep Gmail's copy in the Inbox</strong>.</li>
+          <li>Scroll down and click <strong>Save Changes</strong>.</li>
+        </ol>
       ) : (
-        <>
-          {hasAddress ? (
-            <div style={{ padding: '10px 12px', border: '1px solid var(--border)', borderRadius: '5px', marginBottom: '12px' }}>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '5px' }}>Your forwarding address</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <code style={{ fontSize: '12px', overflowWrap: 'anywhere', color: 'var(--text-primary)' }}>{status.forwarding_address}</code>
-                <button type="button" onClick={copyAddress} style={buttonStyle}>
-                  {copied ? 'Copied ✓' : 'Copy address'}
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: '7px', alignItems: 'center', marginTop: '9px', fontSize: '12px' }}>
-                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: status.verified ? 'var(--success)' : 'var(--warning, #d97706)' }} />
-                <span style={{ color: status.verified ? 'var(--success)' : 'var(--text-secondary)' }}>
-                  {status.verified ? 'Forwarding verified' : 'Waiting for Google confirmation'}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <button type="button" disabled={busy} onClick={setup} style={buttonStyle}>
-              {busy ? 'Creating…' : 'Create my forwarding address'}
-            </button>
-          )}
-
-          {hasAddress && !status.verified && status.ai_processing_consent_recorded && (
-            <div style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '5px', marginBottom: '12px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>Set up Gmail forwarding</div>
-              <ol style={{ paddingLeft: '18px', margin: 0, fontSize: '12px', lineHeight: 1.65, color: 'var(--text-secondary)' }}>
-                <li>Open <a href="https://mail.google.com/mail/u/0/#settings/fwdandpop" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>Gmail Forwarding settings</a> for the inbox that receives customer support messages.</li>
-                <li>Choose <strong>Add a forwarding address</strong>, paste the exact tResolv address above, then click <strong>Next → Proceed → OK</strong>.</li>
-                <li>Keep this tResolv page open. Google sends its confirmation to tResolv's private address, not to your normal inbox. We'll check for it automatically.</li>
-                <li>When a code or link appears below, use it to finish Google's confirmation. Then return to Gmail, select the tResolv address in the forwarding dropdown, choose <strong>Keep Gmail's copy in the Inbox</strong>, and save.</li>
-                <li>Does this inbox also get personal or other mail? Keep <strong>Disable forwarding</strong> selected instead, then in Gmail open <strong>Filters and Blocked Addresses → Create a new filter</strong>, enter your support address in <strong>To</strong>, and choose <strong>Forward it to</strong> your tResolv address. Only matching messages reach tResolv.</li>
-                <li>Come back here to connect Gmail for sending replies and activate forwarding.</li>
-              </ol>
-
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '10px' }}>
-                <button
-                  type="button"
-                  disabled={busy || checking}
-                  onClick={() => refresh({ manual: true })}
-                  style={{ ...buttonStyle, opacity: checking ? 0.7 : 1 }}
-                >
-                  {checking ? 'Checking…' : 'Check now'}
-                </button>
-                <span role="status" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {checking ? 'Looking for Google’s confirmation…' : 'We check automatically while this page is open.'}
-                </span>
-              </div>
-
-              {codeReady && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '10px' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Google confirmation code</span>
-                  <code style={{ fontSize: '16px', fontWeight: 700, letterSpacing: '0.16em', fontFamily: 'monospace', padding: '6px 10px', border: '1px dashed var(--border)', borderRadius: '4px', width: 'fit-content' }}>
-                    {status.verification_code}
-                  </code>
-                </div>
-              )}
-
-              {linkReady && (
-                <div style={{ marginTop: '8px', padding: '9px 10px', border: '1px solid var(--border)', borderRadius: '4px' }}>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '5px' }}>Google confirmation link</div>
-                  <a
-                    href={status.verification_link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: 'var(--accent)', fontSize: '12px', fontWeight: 600, overflowWrap: 'anywhere' }}
-                  >
-                    Open Google confirmation page →
-                  </a>
-                  <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '5px 0 0' }}>
-                    Open this link, finish Google's confirmation page, then return here.
-                  </p>
-                </div>
-              )}
-
-              {(codeReady || linkReady) && (
-                <button type="button" disabled={busy} onClick={confirmForwarding} style={{ ...buttonStyle, marginTop: '10px' }}>
-                  {busy ? 'Confirming…' : "I've completed Google's confirmation"}
-                </button>
-              )}
-
-              {!codeReady && !linkReady && (
-                <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '8px 0 0' }}>
-                  No code or link yet? Leave this page open. We'll keep checking. You can keep working in another tab while tResolv waits for Google's message.
-                </p>
-              )}
-            </div>
-          )}
-
-          {hasAddress && (
-            <div style={{ marginTop: '12px', padding: '11px 12px', border: '1px solid var(--border)', borderRadius: '5px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
-                How tResolv processes forwarded customer emails
-              </div>
-              {status.ai_processing_consent_recorded ? (
-                <p style={{ fontSize: '11px', lineHeight: 1.55, color: 'var(--success)', margin: 0 }}>
-                  Email processing consent recorded. You can review the current details in the <a href="https://www.tresolv.online/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>Privacy Policy</a>.
-                </p>
-              ) : (
-                <>
-                  <p style={{ fontSize: '11px', lineHeight: 1.55, color: 'var(--text-secondary)', margin: '0 0 9px' }}>
-                    When you activate email support, you instruct tResolv to receive the customer messages you forward, store them as support tickets, and process their contents to classify requests, retrieve relevant store information, and prepare replies. For forwarded email content, tResolv uses Cloudflare Workers AI, Mistral AI, and Groq. This email content is not routed to DeepSeek or OpenRouter and is not used by tResolv to train generalized AI models. These providers may retain limited request data under their own security and service policies. Read the <a href="https://www.tresolv.online/privacy" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>Privacy Policy</a>.
-                  </p>
-                  <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '11px', lineHeight: 1.55, color: 'var(--text-primary)', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={emailDataConsent}
-                      onChange={(event) => setEmailDataConsent(event.target.checked)}
-                      style={{ marginTop: '2px' }}
-                    />
-                    <span>I am authorised to connect this store and instruct tResolv to receive, store, and process the customer emails I forward for the email-support features described above.</span>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy || !emailDataConsent}
-                    onClick={saveEmailDataConsent}
-                    style={{ ...buttonStyle, marginTop: '10px', opacity: (busy || !emailDataConsent) ? 0.55 : 1 }}
-                  >
-                    {busy ? 'Saving…' : 'Agree and continue'}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
-          {hasAddress && (
-            <div style={{ marginTop: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-                <span style={{ fontSize: '12px', fontWeight: 600 }}>Gmail send access</span>
-                <span style={{ fontSize: '11px', color: status.gmail_send_connected ? 'var(--success)' : 'var(--text-muted)' }}>
-                  {status.gmail_send_connected ? ('Connected: ' + (status.gmail_email || '')) : 'Not connected'}
-                </span>
-              </div>
-              {!status.gmail_send_connected && (
-                <>
-                  <GmailUnverifiedNotice />
-                  <button type="button" disabled={busy || !status.verified} onClick={connectSendOnly} style={{ ...buttonStyle, opacity: (busy || !status.verified) ? 0.55 : 1, marginTop: '8px' }}>
-                    {busy ? 'Connecting…' : 'Connect Gmail to send replies'}
-                  </button>
-                  {!status.verified && (
-                    <p style={{ fontSize: '11px', lineHeight: 1.5, color: 'var(--text-muted)', margin: '8px 0 0' }}>
-                      Verify the forwarding address first. The send-only Google connection unlocks after that.
-                    </p>
-                  )}
-                </>
-              )}
-              <p style={{ fontSize: '11px', lineHeight: 1.5, color: 'var(--text-muted)', margin: '8px 0 0' }}>
-                tResolv requests permission to send messages only. Incoming support emails are delivered through the forwarding address, not Gmail inbox access.
-              </p>
-              {status.verified && status.gmail_send_connected && status.ingestion_mode !== 'forwarding' && (
-                <button type="button" disabled={busy} onClick={activateForwarding} style={{ ...buttonStyle, marginTop: '10px' }}>
-                  {busy ? 'Activating…' : "I've enabled forwarding in Gmail — activate"}
-                </button>
-              )}
-              {status.ingestion_mode === 'forwarding' && (
-                <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div role="status" style={{ fontSize: '12px', color: 'var(--success)' }}>
-                    Email forwarding is active. New support emails are routed to tResolv, and Gmail API access is send-only.
-                  </div>
-                  {onComplete && (
-                    <button type="button" onClick={onComplete} style={buttonStyle}>
-                      Continue →
-                    </button>
-                  )}
-                  
-                </div>
-              )}
-            </div>
-          )}
-        </>
+        <ol className="steps">
+          <li>In Gmail's <a href={GMAIL_FORWARDING_URL} target="_blank" rel="noreferrer">forwarding settings</a>, leave <strong>Disable forwarding</strong> selected.</li>
+          <li>Open <strong>Filters and Blocked Addresses</strong>, then <strong>Create a new filter</strong>.</li>
+          <li>Enter your support address in <strong>To</strong>, then click <strong>Create filter</strong>.</li>
+          <li>Tick <strong>Forward it to</strong>, choose your tResolv address, and save. Only matching emails reach tResolv.</li>
+        </ol>
       )}
-
-      {message && <div role="status" style={{ fontSize: '12px', color: 'var(--success)', marginTop: '9px' }}>{message}</div>}
-      {error && <div role="alert" style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '9px' }}>{error}</div>}
-    </section>
+      <AddressBox address={address} />
+      <div><Button variant="primary" onClick={onActivate} loading={busy}>I've turned it on in Gmail</Button></div>
+    </>
   );
 }

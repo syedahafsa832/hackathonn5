@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import client from '../api/client';
-import Alert from '../components/Alert';
+import client, { extractErrorMessage } from '../api/client';
+import AuthShell from '../components/AuthShell';
+import { Button, Field, Notice } from '../components/ui';
 
 export default function ResetPassword() {
   const navigate = useNavigate();
@@ -15,7 +16,6 @@ export default function ResetPassword() {
   const initialized = useRef(false);
 
   useEffect(() => {
-    document.title = "Reset password: tResolv";
     // React 18 StrictMode double-invokes effects in dev (mount, cleanup,
     // mount again) on the same component instance — without this guard,
     // the second pass would read the hash this same effect already
@@ -65,127 +65,29 @@ export default function ResetPassword() {
       setDone(true);
       setTimeout(() => navigate('/login', { replace: true }), 2000);
     } catch (err) {
-      const msg = err.response?.data?.detail || 'Could not reset your password. The link may have expired.';
-      setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      setError(extractErrorMessage(err, 'Could not reset your password. The link may have expired.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'var(--bg-secondary)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '24px',
-    }}>
-      <div style={{
-        background: 'var(--bg-primary)',
-        border: '1px solid var(--border)',
-        borderRadius: '12px',
-        padding: '40px',
-        width: '100%',
-        maxWidth: '400px',
-        boxShadow: '0 4px 24px rgba(0,0,0,0.06)',
-      }}>
-        <div style={{ textAlign: 'center', marginBottom: '32px' }}>
-          <div style={{ fontSize: '24px', fontWeight: '700', letterSpacing: '-0.5px', marginBottom: '6px' }}>
-            <span style={{ color: 'var(--accent)' }}>t</span><span style={{ color: 'var(--text-primary)' }}>Resolv</span>
-          </div>
-          <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>
-            Choose a new password
-          </div>
-        </div>
-
-        {done ? (
-          <div style={{ textAlign: 'center' }}>
-            <Alert variant="success" style={{ textAlign: 'left' }}>
-              Your password has been updated.
-            </Alert>
-            <Link to="/login" style={{ display: 'inline-block', marginTop: '16px', color: 'var(--accent)', fontWeight: '500' }}>
-              Sign in
-            </Link>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                New password
-              </label>
-              <input
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                required
-                autoComplete="new-password"
-                placeholder="Min. 8 characters"
-                disabled={!accessToken}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: '6px',
-                  fontSize: '14px',
-                  background: 'var(--bg-primary)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '500', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                Confirm new password
-              </label>
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                required
-                autoComplete="new-password"
-                placeholder="Re-enter password"
-                disabled={!accessToken}
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: '6px',
-                  fontSize: '14px',
-                  background: 'var(--bg-primary)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </div>
-
-            <Alert variant="error">{error}</Alert>
-
-            <button
-              type="submit"
-              disabled={loading || !accessToken}
-              style={{
-                width: '100%',
-                height: '40px',
-                borderRadius: '6px',
-                background: (loading || !accessToken) ? 'var(--text-muted)' : 'var(--accent)',
-                color: 'white',
-                fontWeight: '500',
-                fontSize: '14px',
-                cursor: (loading || !accessToken) ? 'not-allowed' : 'pointer',
-                border: 'none',
-              }}
-            >
-              {loading ? 'Updating...' : 'Update password'}
-            </button>
-
-            <div style={{ textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
-              <Link to="/forgot-password" style={{ color: 'var(--accent)', fontWeight: '500', textDecoration: 'none' }}>
-                Request a new link
-              </Link>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+    <AuthShell title="Choose a new password" subtitle="You'll use it the next time you sign in." documentTitle="Reset password">
+      {done ? (
+        <Notice tone="success">Your password has been updated. Taking you to sign in.</Notice>
+      ) : (
+        <form onSubmit={handleSubmit} className="stack">
+          <Field label="New password" hint="At least 8 characters.">
+            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="new-password" disabled={!accessToken} />
+          </Field>
+          <Field label="Confirm new password">
+            <input className="input" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required autoComplete="new-password" disabled={!accessToken} />
+          </Field>
+          <Notice tone="danger">{error}</Notice>
+          <Button type="submit" variant="primary" loading={loading} disabled={!accessToken}>{loading ? 'Updating' : 'Update password'}</Button>
+          <div className="small"><Link to="/forgot-password">Request a new link</Link></div>
+        </form>
+      )}
+    </AuthShell>
   );
 }
