@@ -1,9 +1,10 @@
 import axios from 'axios';
 import { setLoggedInCookie, clearLoggedInCookie } from './sessionCookie';
 import { clearImpersonationMarkers } from '../utils/impersonation';
+import { API_BASE, markReachable, probe, trackRequest } from './connection';
 
 const client = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'https://backend.tresolv.online',
+  baseURL: API_BASE,
   timeout: 35000, // covers Render free-tier cold start (~30s)
 });
 
@@ -12,8 +13,16 @@ client.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config._done = trackRequest();
   return config;
 });
+
+// No response, or a gateway error, usually means the backend is waking up.
+// These are worth retrying and must never be treated as "signed out" or "empty".
+export function isUnavailable(err) {
+  if (err?.code === 'ERR_CANCELED') return false;
+  return !err?.response || [502, 503, 504].includes(err.response.status);
+}
 
 let redirecting = false;
 let refreshPromise = null;
@@ -22,9 +31,13 @@ let refreshPromise = null;
 // custom JWT's 24hr) — a silent refresh-and-retry-once on 401 keeps a
 // signed-in user signed in across normal usage instead of bouncing them to
 // /login every time the access token expires.
+//
+// Resolves to 'refreshed', 'expired' (the session is really over) or
+// 'unavailable' (we couldn't ask). Only 'expired' may sign anyone out: a
+// timeout while the backend wakes up says nothing about the session.
 function refreshSession() {
   const refreshToken = localStorage.getItem('resolv_refresh_token');
-  if (!refreshToken) return Promise.resolve(false);
+  if (!refreshToken) return Promise.resolve('expired');
 
   if (!refreshPromise) {
     refreshPromise = axios
@@ -38,9 +51,10 @@ function refreshSession() {
         // marketing-site flag stays accurate for as long as the session
         // keeps renewing itself.
         setLoggedInCookie(expires_in);
-        return true;
+        return 'refreshed';
       })
-      .catch(() => {
+      .catch((err) => {
+        if (![400, 401, 403, 422].includes(err?.response?.status)) return 'unavailable';
         // The refresh token itself was invalid/expired — the session is
         // genuinely over, not just the access token. Clear the flag so the
         // marketing site never shows "Dashboard" for a session that's
@@ -48,7 +62,8 @@ function refreshSession() {
         localStorage.removeItem('resolv_token');
         localStorage.removeItem('resolv_refresh_token');
         clearLoggedInCookie();
-        return false;
+        clearImpersonationMarkers();
+        return 'expired';
       })
       .finally(() => {
         refreshPromise = null;
@@ -58,16 +73,31 @@ function refreshSession() {
 }
 
 client.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    response.config._done?.();
+    markReachable();
+    return response;
+  },
   async (error) => {
     const original = error.config;
+    original?._done?.();
+    if (isUnavailable(error)) probe();
+    else if (error.response) markReachable();
 
     if (error.response?.status === 401 && original && !original._retried && localStorage.getItem('resolv_refresh_token')) {
       original._retried = true;
-      const refreshed = await refreshSession();
-      if (refreshed) {
-        return client(original);
+      const result = await refreshSession();
+      if (result === 'refreshed') return client(original);
+      if (result === 'unavailable') {
+        error.sessionUnconfirmed = true;
+        return Promise.reject(error);
       }
+      // The session is over and its tokens are already cleared.
+      if (!redirecting) {
+        redirecting = true;
+        window.location.href = '/login';
+      }
+      return Promise.reject(error);
     }
 
     if (error.response?.status === 401 && !redirecting) {
@@ -95,14 +125,20 @@ client.interceptors.response.use(
 // ("Objects are not valid as a React child") — always go through this to get
 // a safe, friendly string regardless of which shape the backend sent.
 export function extractErrorMessage(err, fallback = 'Something went wrong.') {
+  if (err && !err.response && !err.request && err.message && !err.isAxiosError) return err.message;
+  if (err?.isAxiosError && isUnavailable(err) && !err.response?.data?.detail) {
+    return "We couldn't reach tResolv just now. It may still be starting up. Please try again in a few seconds.";
+  }
   const detail = err?.response?.data?.detail;
   if (!detail) return err?.response?.data?.error || fallback;
   if (typeof detail === 'string') return detail;
+  // FastAPI validation errors arrive as a list of {loc, msg}.
+  if (Array.isArray(detail)) return detail.map((d) => d?.msg).filter(Boolean).join('. ') || fallback;
   if (detail.error === 'PLAN_LIMIT_REACHED') {
     const resource = (detail.resource || 'this').replace(/_/g, ' ');
     return `Your plan allows ${detail.limit} ${resource}. Upgrade to continue.`;
   }
-  return detail.message || fallback;
+  return detail.message || (typeof detail.error === 'string' && detail.error) || fallback;
 }
 
 export default client;

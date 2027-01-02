@@ -1,281 +1,147 @@
-import { useState } from 'react';
-import {
-  useEmailAutomations, useCreateEmailAutomation, useUpdateEmailAutomation,
-  usePendingEmailSends, useSendPendingEmail, useDismissPendingEmail,
-} from '../hooks/useApi';
-import { extractErrorMessage } from '../api/client';
-import Alert from './Alert';
+import { useRef, useState } from 'react';
+import { useCreateEmailAutomation, useDismissPendingEmail, useEmailAutomations, usePendingEmailSends, useSendPendingEmail, useUpdateEmailAutomation } from '../hooks/useApi';
+import { bad, Button, Dialog, Field, ok, QueryPanel, Result, Section, Status, Toggle, useConfirm } from './ui';
 
 const TRIGGERS = [
-  { value: 'cancel_order', label: 'Cancellation confirmation', help: 'Sent after Luna successfully cancels an order for a customer.' },
-  { value: 'refund', label: 'Refund confirmation', help: 'Sent after a refund has actually gone through, never before.' },
-  { value: 'exchange', label: 'Exchange confirmation', help: 'Sent after an exchange is confirmed or ready.' },
-  { value: 'change_address', label: 'Address change confirmation', help: "Sent after a customer's shipping address is updated." },
+  { value: 'cancel_order', label: 'Cancellation confirmation', help: 'After an order is cancelled.' },
+  { value: 'refund', label: 'Refund confirmation', help: 'After a refund has gone through, never before.' },
+  { value: 'exchange', label: 'Exchange confirmation', help: 'After an exchange is confirmed or ready.' },
+  { value: 'change_address', label: 'Address change confirmation', help: 'After a shipping address is updated.' },
 ];
-
-const VARIABLE_LABELS = {
-  customer_name: 'Customer name',
-  order_number: 'Order number',
-  order_status: 'Order status',
-  brand_name: 'Your store name',
-  refund_amount: 'Refund amount',
+const VARIABLES = {
+  customer_name: ['Customer name', 'Alex'], order_number: ['Order number', '#1234'], order_status: ['Order status', 'Cancelled'],
+  brand_name: ['Store name', 'Your Store'], refund_amount: ['Refund amount', '$49.00'],
 };
+// Mirrors the server's own {{variable}} replacement, so the preview is what customers get.
+const fill = (text) => Object.entries(VARIABLES).reduce((t, [k, [, sample]]) => t.replaceAll(`{{${k}}}`, sample), text);
 
-const card = { background: 'white', border: '1px solid #E4E4E7', borderRadius: '8px', padding: '18px 20px' };
-const label = { display: 'block', fontSize: '12.5px', fontWeight: '600', color: 'var(--text-secondary)', marginBottom: '5px' };
-const inputStyle = { width: '100%', padding: '9px 11px', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '13.5px', background: 'white', color: 'var(--text-primary)' };
+function statusOf(a) {
+  if (!a) return <Status>Not set up</Status>;
+  if (!a.enabled) return <Status>Off</Status>;
+  return a.requires_approval ? <Status tone="info">On, waits for your OK</Status> : <Status tone="success">On, sends automatically</Status>;
+}
 
-function InfoDot({ text }) {
+export default function EmailAutomations({ brandId }) {
+  const query = useEmailAutomations(brandId);
+  const [editing, setEditing] = useState(null);
+  const [result, setResult] = useState(null);
+  const saved = Object.fromEntries((query.data?.automations || []).map((a) => [a.trigger, a]));
   return (
-    <span
-      title={text}
-      style={{
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        width: '15px', height: '15px', borderRadius: '50%', border: '1px solid #CBD5E1',
-        color: '#94A3B8', fontSize: '10.5px', fontWeight: '600', cursor: 'help', flexShrink: 0,
-      }}
-    >
-      i
-    </span>
+    <>
+      <PendingOutbox brandId={brandId} />
+      <Section title="Confirmation emails" description="Sent to the customer only after the action has actually succeeded.">
+        <div className="stack">
+          <Result value={result} onDismiss={() => setResult(null)} />
+          <QueryPanel query={query} rows={4} errorTitle="Your confirmation emails didn't load">
+            {() => (
+              <div className="list">
+                {TRIGGERS.map((t) => (
+                  <div key={t.value} className="is-wrap">
+                    <div className="grow"><div className="list-title">{t.label}</div><div className="list-sub">{t.help}</div></div>
+                    {statusOf(saved[t.value])}
+                    <Button size="sm" onClick={() => { setResult(null); setEditing(t); }}>{saved[t.value] ? 'Edit' : 'Set up'}</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </QueryPanel>
+        </div>
+      </Section>
+      {editing && <Editor trigger={editing} existing={saved[editing.value]} brandId={brandId} onClose={() => setEditing(null)} onSaved={() => { setResult(ok(`${editing.label} saved.`)); setEditing(null); }} />}
+    </>
   );
 }
 
-function statusMeta(automation) {
-  if (!automation) return { label: 'Not set up', color: '#94A3B8', bg: '#F8FAFC', border: '#E4E4E7' };
-  if (!automation.enabled) return { label: 'Draft (not sending)', color: '#94A3B8', bg: '#F8FAFC', border: '#E4E4E7' };
-  if (automation.requires_approval) return { label: 'On, waits for your OK', color: '#B45309', bg: '#FFFBEB', border: '#FDE68A' };
-  return { label: 'On, sends automatically', color: '#059669', bg: '#ECFDF5', border: '#A7F3D0' };
-}
-
-function EditorForm({ trigger, existing, brandId, onDone }) {
-  const [name, setName] = useState(existing?.name || TRIGGERS.find(t => t.value === trigger)?.label || '');
-  const [subject, setSubject] = useState(existing?.subject || '');
-  const [body, setBody] = useState(existing?.body || '');
-  const [enabled, setEnabled] = useState(existing?.enabled ?? false);
-  const [requiresApproval, setRequiresApproval] = useState(existing?.requires_approval ?? true);
-  const [preview, setPreview] = useState(null);
-  const [error, setError] = useState('');
-
-  const createMutation = useCreateEmailAutomation(brandId);
-  const updateMutation = useUpdateEmailAutomation(brandId);
-  const saving = createMutation.isPending || updateMutation.isPending;
-
-  const availableVars = ['customer_name', 'order_number', 'order_status', 'brand_name', ...(trigger === 'refund' ? ['refund_amount'] : [])];
-
-  const insertVariable = (setter) => (varName) => {
-    setter(v => `${v}{{${varName}}}`);
+function Editor({ trigger, existing, brandId, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    name: existing?.name || trigger.label, subject: existing?.subject || '', body: existing?.body || '',
+    enabled: existing?.enabled ?? false, requires_approval: existing?.requires_approval ?? true,
+  });
+  const [preview, setPreview] = useState(false);
+  const bodyRef = useRef(null);
+  const create = useCreateEmailAutomation(brandId);
+  const update = useUpdateEmailAutomation(brandId);
+  const active = existing ? update : create;
+  const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  const text = (key) => ({ value: form[key], onChange: (e) => set(key, e.target.value) });
+  const insert = (name) => {
+    const el = bodyRef.current;
+    const at = el?.selectionStart ?? form.body.length;
+    set('body', `${form.body.slice(0, at)}{{${name}}}${form.body.slice(el?.selectionEnd ?? at)}`);
+    el?.focus();
   };
-
-  const handleSave = async (e) => {
+  const save = (e) => {
     e.preventDefault();
-    setError('');
-    try {
-      const payload = { name, subject, body, enabled, requires_approval: requiresApproval };
-      if (existing) {
-        await updateMutation.mutateAsync({ automationId: existing.id, payload });
-      } else {
-        await createMutation.mutateAsync({ trigger, ...payload });
-      }
-      onDone();
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not save this email.'));
-    }
+    if (existing) update.mutate({ automationId: existing.id, payload: form }, { onSuccess: onSaved });
+    else create.mutate({ trigger: trigger.value, ...form }, { onSuccess: onSaved });
   };
-
-  // Renders the CURRENT unsaved form fields with realistic sample data —
-  // matches the backend's own render_template's literal {{var}} rules, so
-  // this always shows exactly what the saved automation will produce, even
-  // before the first Save.
-  const handlePreview = () => {
-    let rendered = { subject, body };
-    const sample = { customer_name: 'Alex', order_number: '#1234', order_status: 'Cancelled', brand_name: 'Your Store', refund_amount: 'PKR 49.00' };
-    for (const [k, v] of Object.entries(sample)) {
-      rendered = {
-        subject: rendered.subject.replaceAll(`{{${k}}}`, v),
-        body: rendered.body.replaceAll(`{{${k}}}`, v),
-      };
-    }
-    setPreview(rendered);
-  };
+  const complete = form.name.trim() && form.subject.trim() && form.body.trim();
+  const variables = Object.keys(VARIABLES).filter((v) => v !== 'refund_amount' || trigger.value === 'refund');
 
   return (
-    <form onSubmit={handleSave} style={{ ...card, marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div>
-        <label style={label}>Email name</label>
-        <input style={inputStyle} value={name} onChange={e => setName(e.target.value)} required maxLength={120} placeholder="e.g. Cancellation confirmation" />
-      </div>
-
-      <div>
-        <label style={label}>Subject line</label>
-        <input style={inputStyle} value={subject} onChange={e => setSubject(e.target.value)} required maxLength={255} placeholder="Your order {{order_number}} has been cancelled" />
-      </div>
-
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-          <label style={{ ...label, marginBottom: 0 }}>Email body</label>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            {availableVars.map(v => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => insertVariable(setBody)(v)}
-                style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '999px', border: '1px solid #E4E4E7', background: '#F8FAFC', color: '#0E7490', cursor: 'pointer' }}
-              >
-                + {VARIABLE_LABELS[v] || v}
-              </button>
-            ))}
+    <Dialog wide title={trigger.label} onClose={onClose} footer={<><Button className="push-left" variant="ghost" onClick={() => setPreview(!preview)} disabled={!form.subject.trim() || !form.body.trim()}>{preview ? 'Back to editing' : 'Preview'}</Button><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="email-automation" loading={active.isPending} disabled={!complete}>Save</Button></>}>
+      <form id="email-automation" className="stack" onSubmit={save}>
+        {preview ? (
+          <div><div className="field-label">Preview with sample details</div><div className="doc-text"><strong>{fill(form.subject)}</strong><p className="pre" style={{ marginTop: 10 }}>{fill(form.body)}</p></div></div>
+        ) : (
+          <>
+            <Field label="Name" hint="Only your team sees this."><input className="input" maxLength={120} {...text('name')} /></Field>
+            <Field label="Subject"><input className="input" maxLength={255} placeholder="Your order {{order_number}} has been cancelled" {...text('subject')} /></Field>
+            <div>
+              <Field label="Message"><textarea ref={bodyRef} className="input" rows={8} placeholder={'Hi {{customer_name}},\n\nYour order {{order_number}} is now {{order_status}}.\n\nThanks,\n{{brand_name}}'} {...text('body')} /></Field>
+              <div className="row small" style={{ gap: 6, marginTop: 8 }}><span className="muted">Insert</span>{variables.map((v) => <Button key={v} size="sm" onClick={() => insert(v)}>{VARIABLES[v][0]}</Button>)}</div>
+            </div>
+          </>
+        )}
+        <Toggle title="Send this email" checked={form.enabled} onChange={(v) => set('enabled', v)} />
+        <fieldset disabled={!form.enabled}>
+          <legend className="field-label">Before it goes out</legend>
+          <div className="choice-grid">
+            <label className={`choice${form.requires_approval ? ' is-on' : ''}`}><input type="radio" name="approval" checked={form.requires_approval} onChange={() => set('requires_approval', true)} /><span><strong>Ask me first</strong><span className="small muted" style={{ display: 'block' }}>Each email waits here for you.</span></span></label>
+            <label className={`choice${form.requires_approval ? '' : ' is-on'}`}><input type="radio" name="approval" checked={!form.requires_approval} onChange={() => set('requires_approval', false)} /><span><strong>Send straight away</strong><span className="small muted" style={{ display: 'block' }}>As soon as the action succeeds.</span></span></label>
           </div>
-        </div>
-        <textarea
-          style={{ ...inputStyle, minHeight: '140px', resize: 'vertical', fontFamily: 'inherit' }}
-          value={body}
-          onChange={e => setBody(e.target.value)}
-          required
-          placeholder={`Hi {{customer_name}},\n\nYour order {{order_number}} is now {{order_status}}.\n\nThanks,\n{{brand_name}}`}
-        />
-      </div>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-        <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
-        Turn this email on
-      </label>
-
-      <div>
-        <div style={{ ...label, marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          When it's ready to send
-          <InfoDot text="This only controls the EMAIL. The underlying action (cancelling, refunding, etc.) still always follows your existing approval rules. This email only ever goes out after that action has actually succeeded." />
-        </div>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px', color: 'var(--text-primary)', marginBottom: '8px', cursor: 'pointer' }}>
-          <input type="radio" checked={requiresApproval} onChange={() => setRequiresApproval(true)} style={{ marginTop: '3px' }} />
-          <span>Let me approve each one first <span style={{ color: '#94A3B8' }}>, it'll wait in a queue for you to send</span></span>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px', color: 'var(--text-primary)', cursor: 'pointer' }}>
-          <input type="radio" checked={!requiresApproval} onChange={() => setRequiresApproval(false)} style={{ marginTop: '3px' }} />
-          <span>Luna sends it automatically <span style={{ color: '#94A3B8' }}>, as soon as the action succeeds</span></span>
-        </label>
-      </div>
-
-      <Alert variant="error">{error}</Alert>
-
-      {preview && (
-        <div style={{ padding: '14px 16px', border: '1px solid #E4E4E7', borderRadius: '6px', background: '#F8FAFC' }}>
-          <div style={{ fontSize: '11px', fontWeight: '700', color: '#94A3B8', textTransform: 'uppercase', marginBottom: '6px' }}>Preview (sample data)</div>
-          <div style={{ fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>{preview.subject}</div>
-          <div style={{ fontSize: '13px', whiteSpace: 'pre-wrap', color: 'var(--text-secondary)' }}>{preview.body}</div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', gap: '10px' }}>
-        <button
-          type="button"
-          onClick={handlePreview}
-          disabled={!subject.trim() || !body.trim()}
-          title={!subject.trim() || !body.trim() ? 'Write a subject and body first' : undefined}
-          style={{
-            padding: '9px 16px', borderRadius: '6px', border: '1px solid #E4E4E7',
-            background: 'white', color: (!subject.trim() || !body.trim()) ? '#CBD5E1' : 'var(--text-primary)',
-            fontSize: '13px', fontWeight: '600',
-            cursor: (!subject.trim() || !body.trim()) ? 'not-allowed' : 'pointer',
-          }}
-        >
-          Preview
-        </button>
-        <button type="submit" disabled={saving} style={{ padding: '9px 16px', borderRadius: '6px', border: 'none', background: '#06B6D4', color: 'white', fontSize: '13px', fontWeight: '600', cursor: saving ? 'not-allowed' : 'pointer' }}>
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" onClick={onDone} style={{ padding: '9px 16px', borderRadius: '6px', border: 'none', background: 'transparent', color: 'var(--text-secondary)', fontSize: '13px', cursor: 'pointer' }}>
-          Cancel
-        </button>
-      </div>
-    </form>
+          <p className="small muted" style={{ marginTop: 8 }}>This is only about the email. Cancelling and refunding still follow your approval rules.</p>
+        </fieldset>
+        {active.isError && <Result value={bad(active.error, "This email wasn't saved. Please try again.")} />}
+      </form>
+    </Dialog>
   );
 }
 
 function PendingOutbox({ brandId }) {
   const { data } = usePendingEmailSends(brandId);
-  const sendMutation = useSendPendingEmail(brandId);
-  const dismissMutation = useDismissPendingEmail(brandId);
+  const send = useSendPendingEmail(brandId);
+  const dismiss = useDismissPendingEmail(brandId);
+  const [confirm, confirmDialog] = useConfirm();
+  const [result, setResult] = useState(null);
   const pending = data?.pending || [];
+  if (!pending.length && !result) return null;
+  const busy = send.isPending || dismiss.isPending;
 
-  if (pending.length === 0) return null;
+  const onSend = (p) => { setResult(null); send.mutate(p.id, { onSuccess: () => setResult(ok(`Sent to ${p.to_email}.`)), onError: (err) => setResult(bad(err, `The email to ${p.to_email} wasn't sent. Please try again.`)) }); };
+  const onDismiss = async (p) => {
+    if (!(await confirm({ title: "Don't send this email?", body: `${p.to_email} won't get “${p.subject}”.`, action: "Don't send", danger: true }))) return;
+    setResult(null);
+    dismiss.mutate(p.id, { onSuccess: () => setResult(ok('Email removed without sending.')), onError: (err) => setResult(bad(err, "That didn't work. Please try again.")) });
+  };
 
   return (
-    <section>
-      <h3 style={{ margin: '0 0 4px', fontSize: '13.5px', fontWeight: '700', color: '#0F172A' }}>Waiting for your OK</h3>
-      <p style={{ margin: '0 0 10px', fontSize: '12px', color: '#94A3B8' }}>These emails are ready. Nothing is sent until you approve.</p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {pending.map(p => (
-          <div key={p.id} style={{ padding: '12px 14px', border: '1px solid #FDE68A', background: '#FFFBEB', borderRadius: '6px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginBottom: '6px', flexWrap: 'wrap' }}>
-              <div style={{ fontSize: '13px', fontWeight: '600' }}>{p.subject}</div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button onClick={() => sendMutation.mutate(p.id)} disabled={sendMutation.isPending} style={{ fontSize: '12px', fontWeight: '600', padding: '4px 10px', borderRadius: '6px', border: 'none', background: '#06B6D4', color: 'white', cursor: 'pointer' }}>Send</button>
-                <button onClick={() => dismissMutation.mutate(p.id)} disabled={dismissMutation.isPending} style={{ fontSize: '12px', fontWeight: '600', padding: '4px 10px', borderRadius: '6px', border: '1px solid #E4E4E7', background: 'white', color: 'var(--text-secondary)', cursor: 'pointer' }}>Dismiss</button>
+    <Section title="Emails waiting for your OK" description="Nothing is sent until you choose Send.">
+      <div className="stack">
+        <Result value={result} onDismiss={() => setResult(null)} />
+        {pending.length > 0 && (
+          <div className="panel list">
+            {pending.map((p) => (
+              <div key={p.id} className="is-wrap">
+                <div className="grow"><div className="list-title">{p.subject}</div><div className="list-sub">To {p.to_email}</div></div>
+                <Button size="sm" variant="ghost" onClick={() => onDismiss(p)} disabled={busy}>Don't send</Button>
+                <Button size="sm" variant="primary" onClick={() => onSend(p)} disabled={busy} loading={send.isPending && send.variables === p.id}>Send</Button>
               </div>
-            </div>
-            <div style={{ fontSize: '12px', color: '#64748B' }}>To: {p.to_email}</div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
-    </section>
-  );
-}
-
-export default function EmailAutomations({ brandId }) {
-  const { data, isLoading } = useEmailAutomations(brandId);
-  const [editingTrigger, setEditingTrigger] = useState(null);
-
-  const automations = data?.automations || [];
-  const byTrigger = Object.fromEntries(automations.map(a => [a.trigger, a]));
-
-  if (isLoading) {
-    return <div className="skeleton" style={{ height: '160px', borderRadius: '8px' }} />;
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <p style={{ margin: 0, fontSize: '12.5px', color: '#94A3B8' }}>
-        Write the confirmation email customers get after Luna finishes one of these. Luna only ever sends it once the action has actually succeeded.
-      </p>
-
-      <PendingOutbox brandId={brandId} />
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {TRIGGERS.map(t => {
-          const existing = byTrigger[t.value];
-          const meta = statusMeta(existing);
-          const isEditing = editingTrigger === t.value;
-          return (
-            <div key={t.value} style={card}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '13.5px', fontWeight: '700', color: '#0F172A' }}>{t.label}</span>
-                  <InfoDot text={t.help} />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontSize: '10.5px', fontWeight: '600', color: meta.color, background: meta.bg, border: `1px solid ${meta.border}`, borderRadius: '999px', padding: '2px 8px' }}>
-                    {meta.label}
-                  </span>
-                  <button
-                    onClick={() => setEditingTrigger(isEditing ? null : t.value)}
-                    style={{ fontSize: '12px', fontWeight: '600', color: '#0E7490', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                  >
-                    {isEditing ? 'Close' : existing ? 'Edit' : 'Set up'}
-                  </button>
-                </div>
-              </div>
-              {isEditing && (
-                <EditorForm
-                  trigger={t.value}
-                  existing={existing}
-                  brandId={brandId}
-                  onDone={() => setEditingTrigger(null)}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      {confirmDialog}
+    </Section>
   );
 }

@@ -10,7 +10,7 @@ export default function ImpersonationBanner() {
 
   return (
     <div style={{
-      background: '#7C2D12', color: '#FFF7ED', fontSize: '13px', fontWeight: '600',
+      background: '#1E293B', color: '#FFFFFF', fontSize: '13px', fontWeight: 500,
       padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center',
       gap: '10px', flexShrink: 0, textAlign: 'center',
     }}>
@@ -21,8 +21,8 @@ export default function ImpersonationBanner() {
       <button
         onClick={exitImpersonation}
         style={{
-          background: '#FFF7ED', color: '#7C2D12', border: 'none', borderRadius: '4px',
-          padding: '3px 10px', fontSize: '12px', fontWeight: '700', cursor: 'pointer',
+          background: '#FFFFFF', color: '#1E293B', border: 'none', borderRadius: '4px',
+          padding: '3px 10px', fontSize: '12px', fontWeight: 600, cursor: 'pointer',
         }}
       >
         Exit

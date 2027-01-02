@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import client, { extractErrorMessage } from '../api/client';
 import { setLoggedInCookie } from '../api/sessionCookie';
+import AuthShell from '../components/AuthShell';
+import { Notice, Wordmark } from '../components/ui';
 
 // Matches AcceptInvite.jsx's PENDING_INVITE_KEY — set there just before the
 // Google redirect, read back here once the session tokens above are live.
@@ -20,7 +22,7 @@ export default function GoogleAuthCallback() {
   const initialized = useRef(false);
 
   useEffect(() => {
-    document.title = "Signing in: tResolv";
+    document.title = 'Signing in · tResolv';
     if (initialized.current) return; // React 18 StrictMode double-invoke guard
     initialized.current = true;
 
@@ -61,16 +63,8 @@ export default function GoogleAuthCallback() {
     navigate('/dashboard', { replace: true });
   }, [navigate]);
 
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', padding: '24px' }}>
-      {error ? (
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ color: 'var(--error, #EF4444)', marginBottom: '16px' }}>{error}</p>
-          <a href="/login" style={{ color: 'var(--accent)' }}>Back to sign in</a>
-        </div>
-      ) : (
-        <p style={{ color: 'var(--text-muted)' }}>Signing you in…</p>
-      )}
-    </div>
-  );
+  if (error) {
+    return <AuthShell title="Sign-in didn't finish" subtitle="Nothing was changed on your account."><Notice tone="danger">{error}</Notice></AuthShell>;
+  }
+  return <div className="auth" role="status"><Wordmark /><p className="muted" style={{ marginTop: 14 }}>Signing you in</p></div>;
 }

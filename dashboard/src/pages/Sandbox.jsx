@@ -1,344 +1,182 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
-import client, { extractErrorMessage } from '../api/client';
-import Alert from '../components/Alert';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Check, Hand, X } from 'lucide-react';
+import client from '../api/client';
+import { bad, Button, Empty, LoadError, Notice, Page, Result, Section, SkeletonRows, Status, Tag } from '../components/ui';
+import { formatMoney, plural } from '../utils/format';
 
-// Luna Sandbox: a self-contained sample-store experience. Every request here
-// goes to /api/v2/sandbox/* only - static sample fixtures on the server. It
-// never sends a brand/tenant/store id and cannot touch a real Shopify store,
-// inbox, or customer. Do not reuse ActionCard/production action endpoints
-// here: approving in this page must only ever update sandbox state.
-
-const money = (n, cur = 'USD') => (cur === 'USD' ? `$${Number(n).toFixed(2)}` : `${Number(n).toFixed(2)} ${cur}`);
+// Practice only. Every request here goes to /api/v2/sandbox/*, which serves
+// sample data and never receives a store id, so nothing on this page can
+// reach a real store, inbox or customer. Don't reuse the real approval
+// components or endpoints here.
 const REVEAL_MS = 260;
+const LIMITS = {
+  tenant_limit: "You've used today's free questions. The examples above are unlimited.",
+  ip_limit: 'Too many questions from this network today. The examples above still work.',
+  global_limit: 'Questions are paused for today. The examples above still work.',
+  busy: 'Luna is busy with real customers right now. Try again shortly, or use the examples above.',
+};
 
-const card = { background: 'var(--bg-primary)', border: '1px solid var(--border)', borderRadius: '8px', padding: '16px 20px' };
-
-function SandboxBadge({ children }) {
+export default function Sandbox() {
+  const { scenarioId } = useParams();
+  const navigate = useNavigate();
+  const meta = useQuery({ queryKey: ['sandbox'], queryFn: async () => (await client.get('/api/v2/sandbox/scenarios')).data, staleTime: Infinity });
+  const suggested = meta.data?.scenarios.find((s) => s.default)?.id || 'cancel';
   return (
-    <span style={{ fontSize: '11px', fontWeight: 600, padding: '3px 8px', borderRadius: '10px', background: 'var(--warning-light, #FFFBEB)', color: 'var(--warning, #B45309)', letterSpacing: '0.02em' }}>
-      {children}
-    </span>
-  );
-}
-
-function StepList({ steps, revealed }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} aria-live="polite">
-      {steps.slice(0, revealed).map((s) => {
-        const approval = s.status === 'needs_approval';
-        const icon = approval ? '⚠' : s.status === 'rejected' ? '✕' : '✓';
-        const color = approval ? 'var(--warning, #B45309)' : s.status === 'rejected' ? 'var(--danger, #EF4444)' : 'var(--success, #16A34A)';
-        return (
-          <div key={s.key} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
-            <span style={{ color, fontWeight: 700, lineHeight: '20px', flexShrink: 0 }}>{icon}</span>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-primary)' }}>{s.label}</div>
-              <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>{s.detail}</div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Bubble({ role, label, body, draft }) {
-  const customer = role === 'customer';
-  return (
-    <div style={{ display: 'flex', justifyContent: customer ? 'flex-start' : 'flex-end' }}>
-      <div style={{ maxWidth: '85%' }}>
-        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '3px', textAlign: customer ? 'left' : 'right', fontWeight: 500 }}>{label}</div>
-        <div style={{
-          padding: '10px 14px', borderRadius: '8px', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          background: customer ? 'var(--bg-tertiary)' : draft ? 'transparent' : 'var(--accent)',
-          color: customer ? 'var(--text-primary)' : draft ? 'var(--text-secondary)' : 'white',
-          border: draft ? '1px dashed var(--border-strong)' : 'none',
-        }}>{body}</div>
-      </div>
-    </div>
-  );
-}
-
-function ApprovalCard({ action, busy, onDecide }) {
-  return (
-    <div style={{ ...card, border: '1px solid var(--warning, #F59E0B)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ fontSize: '13px', fontWeight: 600 }}>⚠ Action requires your approval</div>
-        <SandboxBadge>Sandbox action · sample store</SandboxBadge>
-      </div>
-      <div style={{ fontSize: '14px', fontWeight: 600 }}>{action.title}</div>
-      <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{action.summary}</div>
-      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-        In production this waits for you before anything happens in Shopify. Here, approving only updates the sample store.
-      </div>
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-        <button onClick={() => onDecide('approve')} disabled={busy} style={{ padding: '9px 20px', borderRadius: '4px', fontWeight: 600, fontSize: '13px', background: 'var(--success, #16A34A)', color: 'white', cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1 }}>
-          {busy ? 'Working…' : 'Approve'}
-        </button>
-        <button onClick={() => onDecide('reject')} disabled={busy} style={{ padding: '9px 20px', borderRadius: '4px', fontWeight: 600, fontSize: '13px', border: '1px solid var(--border-strong)', color: 'var(--text-secondary)', background: 'transparent', cursor: busy ? 'not-allowed' : 'pointer' }}>
-          Reject
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Evidence({ evidence }) {
-  const { order, product, source, policy } = evidence || {};
-  if (!order && !product && !source && !policy) return null;
-  return (
-    <div style={{ ...card, fontSize: '12.5px', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-      <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Sample data Luna used</div>
-      {order && (
-        <div>
-          <strong style={{ color: 'var(--text-primary)' }}>Order #{order.order_number}</strong> · {order.customer_name} · {money(order.total, order.currency)}<br />
-          {order.financial_status} · {order.cancelled_at ? 'cancelled' : order.fulfillment_status}
-          {order.line_items?.map((i, idx) => <div key={idx}>{i.quantity}× {i.title} ({i.variant})</div>)}
-        </div>
-      )}
-      {product && (
-        <div>
-          <strong style={{ color: 'var(--text-primary)' }}>{product.title}</strong> · {money(product.price, product.currency)}
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
-            {product.variants.map(v => (
-              <span key={v.size} style={{ padding: '2px 8px', borderRadius: '4px', background: v.inventory ? 'var(--success-light, #ECFDF5)' : 'var(--bg-tertiary)', color: v.inventory ? 'var(--success, #16A34A)' : 'var(--text-muted)' }}>
-                {v.size}: {v.inventory ? v.inventory : 'sold out'}
-              </span>
+    <Page title="Practice store" description="Watch Luna handle real kinds of requests in a sample store. Nothing here touches your store or your customers.">
+      <Section title="Choose a request">
+        {meta.data ? (
+          <div className="choice-grid">
+            {meta.data.scenarios.map((s) => (
+              <button key={s.id} type="button" className={`choice${scenarioId === s.id ? ' is-on' : ''}`} aria-pressed={scenarioId === s.id} onClick={() => navigate(`/sandbox/${s.id}`)}>
+                <span><strong>{s.cta}</strong><span className="small muted" style={{ display: 'block' }}>{s.summary}</span></span>
+              </button>
             ))}
           </div>
+        ) : <div className="panel">{meta.error ? <LoadError title="The examples didn't load" error={meta.error} onRetry={meta.refetch} retrying={meta.isFetching} /> : <SkeletonRows rows={2} />}</div>}
+      </Section>
+      {scenarioId ? <Scenario key={scenarioId} id={scenarioId} />
+        : meta.data && <div className="panel section"><Empty luna title="See Luna work in about a minute" action={<Button variant="primary" onClick={() => navigate(`/sandbox/${suggested}`)}>Start with a cancellation</Button>}>She reads the order, checks the policy, and asks for your approval before acting.</Empty></div>}
+      <AskLuna />
+    </Page>
+  );
+}
+
+function Scenario({ id }) {
+  const path = `/api/v2/sandbox/scenarios/${encodeURIComponent(id)}`;
+  const query = useQuery({ queryKey: ['sandbox', id], queryFn: async () => (await client.get(path)).data, staleTime: Infinity });
+  const [outcome, setOutcome] = useState(null);
+  const [revealed, setRevealed] = useState(0);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(null);
+  const scenario = query.data;
+  const steps = scenario ? [...scenario.steps, ...(outcome?.steps || [])] : [];
+  const done = !!scenario && revealed >= steps.length;
+
+  // The steps are already worked out. Showing them in turn makes them easier to follow.
+  useEffect(() => {
+    if (!scenario || done) return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setRevealed(steps.length); return undefined; }
+    const timer = setTimeout(() => setRevealed((n) => n + 1), REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, [scenario, done, revealed, steps.length]);
+
+  const decide = async (decision) => {
+    setBusy(decision);
+    setError(null);
+    try {
+      const { data } = await client.post(`${path}/resolve`, { decision });
+      setOutcome(data);
+      if (decision === 'approve') localStorage.setItem('resolv_test_reply_done', 'true');
+    } catch (err) {
+      setError(bad(err, "That didn't go through. Please try again."));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (!scenario) return <div className="panel section">{query.error ? <LoadError title={query.error.response?.status === 404 ? "That example doesn't exist" : "This example didn't load"} error={query.error.response?.status === 404 ? undefined : query.error} onRetry={query.refetch} retrying={query.isFetching} /> : <SkeletonRows rows={5} />}</div>;
+
+  const action = scenario.pending_action;
+  const resolved = outcome?.ticket_status === 'resolved';
+  const after = outcome?.order_after;
+  return (
+    <div className="two-col section">
+      <div className="panel">
+        <div className="panel-pad spread"><div><div className="list-title">{scenario.ticket.customer.name}</div><div className="list-sub">Sample customer</div></div><Status tone={outcome ? (resolved ? 'success' : 'warning') : 'info'}>{outcome ? (resolved ? 'Resolved' : 'Left for a person') : 'Open'}</Status></div>
+        <div className="panel-pad stack">
+          <Message who="Customer" body={scenario.ticket.messages[0].body} />
+          {done && !outcome && <Message who="Luna" note="Draft, not sent" draft body={scenario.draft_reply} />}
+          {outcome?.final_reply && <Message who="Luna" note="Practice reply, nothing was emailed" body={outcome.final_reply} />}
         </div>
-      )}
-      {(source || policy) && (
-        <div>
-          <strong style={{ color: 'var(--text-primary)' }}>{(source || policy).title}</strong>
-          <div style={{ marginTop: '2px', fontStyle: 'italic' }}>“{(source || policy).excerpt}”</div>
+        {done && !outcome && action && (
+          <div className="panel-pad stack-sm">
+            <strong>Luna needs your approval</strong>
+            <p>{action.title}</p>
+            <p className="muted">{action.summary}</p>
+            <div className="row"><Button variant="primary" onClick={() => decide('approve')} loading={busy === 'approve'} disabled={!!busy}>Approve</Button><Button onClick={() => decide('reject')} loading={busy === 'reject'} disabled={!!busy}>Reject</Button></div>
+            <p className="small muted">In your real store this waits for you before anything happens in Shopify. Here it only changes the sample store.</p>
+          </div>
+        )}
+        {(error || outcome) && (
+          <div className="panel-pad stack">
+            <Result value={error} />
+            {outcome && <Notice tone={resolved ? 'success' : 'neutral'} title={outcome.action_label}>{after && `Sample order #${after.order_number}: ${after.cancelled_at ? 'cancelled' : after.fulfillment_status}, ${after.financial_status}`}</Notice>}
+          </div>
+        )}
+        {done && (outcome || !action) && <div className="panel-foot"><Button to="/sandbox">Try another</Button><Button variant="primary" to="/brands">Connect your store</Button></div>}
+      </div>
+      <div className="stack">
+        <div className="panel panel-pad">
+          <h3 style={{ marginBottom: 12 }}>What Luna did</h3>
+          <ol className="stack-sm" aria-live="polite" style={{ listStyle: 'none', padding: 0 }}>
+            {steps.slice(0, revealed).map((s) => {
+              const [Icon, color] = { needs_approval: [Hand, 'var(--warn-mark)'], rejected: [X, 'var(--bad-mark)'] }[s.status] || [Check, 'var(--good-mark)'];
+              return <li key={s.key} className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', gap: 10 }}><Icon size={16} color={color} aria-hidden style={{ flexShrink: 0, marginTop: 3 }} /><div><div>{s.label}</div><div className="small muted">{s.detail}</div></div></li>;
+            })}
+          </ol>
         </div>
-      )}
+        {done && <Evidence {...scenario.evidence} />}
+      </div>
+    </div>
+  );
+}
+
+const Message = ({ who, note, draft, body }) => (
+  <article className={`msg${who === 'Luna' ? ' is-out is-luna' : ''}${draft ? ' is-draft' : ''}`}><div className="msg-meta"><strong>{who}</strong>{note && <span>{note}</span>}</div><div className="msg-body pre">{body}</div></article>
+);
+
+function Evidence({ order, product, source, policy } = {}) {
+  const doc = source || policy;
+  if (!order && !product && !doc) return null;
+  return (
+    <div className="panel panel-pad stack small">
+      <h3>What she looked at</h3>
+      {order && <div><strong>Order #{order.order_number}</strong>, {formatMoney(order.total, order.currency)}<div className="muted">{order.customer_name}. {order.financial_status}, {order.cancelled_at ? 'cancelled' : order.fulfillment_status}</div>{order.line_items?.map((i, n) => <div key={n} className="muted">{i.quantity} × {i.title} ({i.variant})</div>)}</div>}
+      {product && <div><strong>{product.title}</strong>, {formatMoney(product.price, product.currency)}<div className="row" style={{ gap: 5, marginTop: 6 }}>{product.variants.map((v) => <Tag key={v.size}>{v.size}: {v.inventory || 'sold out'}</Tag>)}</div></div>}
+      {doc && <div><strong>{doc.title}</strong><div className="muted">“{doc.excerpt}”</div></div>}
     </div>
   );
 }
 
 function AskLuna() {
+  const status = useQuery({ queryKey: ['sandbox-ask'], queryFn: async () => (await client.get('/api/v2/sandbox/ask/status')).data, retry: false });
   const [message, setMessage] = useState('');
-  const [remaining, setRemaining] = useState(null);
+  const [left, setLeft] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState('');
+  const [answer, setAnswer] = useState(null);
+  const [error, setError] = useState(null);
+  const sending = useRef(false);
+  const remaining = left ?? status.data?.remaining;
 
-  useEffect(() => {
-    client.get('/api/v2/sandbox/ask/status').then(r => setRemaining(r.data?.remaining)).catch(() => {});
-  }, []);
-
-  const send = async () => {
-    if (!message.trim() || busy) return;
-    setBusy(true); setError(''); setResult(null);
+  const ask = async (e) => {
+    e.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    setAnswer(null);
     try {
-      const res = await client.post('/api/v2/sandbox/ask', { message });
-      setResult(res.data);
-      if (typeof res.data?.remaining === 'number') setRemaining(res.data.remaining);
+      const { data } = await client.post('/api/v2/sandbox/ask', { message });
+      setAnswer(data);
+      if (typeof data?.remaining === 'number') setLeft(data.remaining);
     } catch (err) {
-      setError(extractErrorMessage(err, 'Could not reach the sandbox right now.'));
-    } finally { setBusy(false); }
-  };
-
-  const limitCopy = {
-    tenant_limit: "You've used today's free custom runs. The instant demos above are unlimited.",
-    ip_limit: 'Too many sandbox runs from this network today. Try the instant demos above.',
-    global_limit: "Custom runs are paused for today because the sample store is busy. The instant demos above still work.",
-    busy: 'Luna is busy helping real customers right now. Try again shortly, or use the instant demos above.',
+      setError(bad(err, "Luna couldn't answer just now. Please try again."));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   };
 
   return (
-    <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: '10px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ fontSize: '14px', fontWeight: 600 }}>Ask Luna your own question</div>
-        {remaining !== null && <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{remaining} free run{remaining === 1 ? '' : 's'} left today</span>}
-      </div>
-      <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-        Type any customer message. Luna answers from the sample store only (live AI, limited free runs).
-      </div>
-      <textarea
-        value={message} onChange={e => setMessage(e.target.value.slice(0, 500))} rows={3} maxLength={500}
-        placeholder="e.g. Do you ship free over $75?"
-        style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', border: '1px solid var(--border-strong)', borderRadius: '4px', fontSize: '14px', resize: 'vertical', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-      />
-      <div>
-        <button onClick={send} disabled={busy || !message.trim() || remaining === 0} style={{ padding: '9px 18px', borderRadius: '4px', fontWeight: 600, fontSize: '13px', background: 'var(--accent)', color: 'white', cursor: busy || !message.trim() || remaining === 0 ? 'not-allowed' : 'pointer', opacity: busy || !message.trim() || remaining === 0 ? 0.6 : 1 }}>
-          {busy ? 'Luna is thinking…' : 'Ask Luna'}
-        </button>
-      </div>
-      <Alert variant="error">{error}</Alert>
-      {result && (result.reply ? (
-        <Bubble role="ai" label={result.ok ? 'Luna · live AI · sample store' : 'Luna · sandbox'} body={result.reply} />
-      ) : (
-        <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{limitCopy[result.reason] || 'This run could not be completed.'}</div>
-      ))}
-    </div>
-  );
-}
-
-export default function Sandbox() {
-  const { scenarioId } = useParams();
-  const navigate = useNavigate();
-  const [meta, setMeta] = useState(null);
-  const [scenario, setScenario] = useState(null);
-  const [outcome, setOutcome] = useState(null);
-  const [revealed, setRevealed] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const timer = useRef(null);
-
-  useEffect(() => {
-    document.title = 'Test Luna: tResolv';
-    client.get('/api/v2/sandbox/scenarios')
-      .then(r => setMeta(r.data))
-      .catch(err => setError(extractErrorMessage(err, 'Could not load the sandbox. Please try again.')));
-  }, []);
-
-  // The selected scenario is driven by the URL so refresh/deep links work.
-  useEffect(() => {
-    clearTimeout(timer.current);
-    setOutcome(null); setScenario(null); setRevealed(0);
-    if (!scenarioId) return;
-    let cancelled = false;
-    setLoading(true); setError('');
-    client.get(`/api/v2/sandbox/scenarios/${encodeURIComponent(scenarioId)}`)
-      .then(r => { if (!cancelled) setScenario(r.data); })
-      .catch(err => { if (!cancelled) setError(err.response?.status === 404 ? "That sandbox scenario doesn't exist." : extractErrorMessage(err, 'Could not load this scenario.')); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [scenarioId]);
-
-  // Presentation-only: steps are already computed server-side; this just
-  // reveals them one by one so the investigation is easy to follow.
-  useEffect(() => {
-    if (!scenario) return;
-    const all = scenario.steps.length + (outcome ? outcome.steps.length : 0);
-    if (revealed >= all) return;
-    timer.current = setTimeout(() => setRevealed(r => r + 1), REVEAL_MS);
-    return () => clearTimeout(timer.current);
-  }, [scenario, outcome, revealed]);
-
-  const decide = async (decision) => {
-    setBusy(true); setError('');
-    try {
-      const res = await client.post(`/api/v2/sandbox/scenarios/${encodeURIComponent(scenarioId)}/resolve`, { decision });
-      setOutcome(res.data);
-      if (decision === 'approve') localStorage.setItem('resolv_test_reply_done', 'true');
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Could not complete that sandbox action.'));
-    } finally { setBusy(false); }
-  };
-
-  const allSteps = scenario ? [...scenario.steps, ...(outcome?.steps || [])] : [];
-  const stepsDone = scenario && revealed >= allSteps.length;
-  const store = meta?.store || scenario?.store;
-
-  return (
-    <div style={{ padding: '24px', maxWidth: '980px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      <div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '6px' }}>
-          <h1 style={{ fontSize: '24px', fontWeight: 700, margin: 0 }}>Test Luna</h1>
-          <SandboxBadge>Sandbox mode</SandboxBadge>
-        </div>
-        <div style={{ fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          See how Luna handles real support requests using a sample Shopify store. No Shopify or Gmail connection required.
-        </div>
-        {store && (
-          <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginTop: '6px' }}>
-            {store.label} · {store.name}. {meta?.notice || scenario?.notice}
-          </div>
-        )}
-      </div>
-
-      <Alert variant="error">{error}</Alert>
-
-      <div>
-        <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '8px', color: 'var(--text-secondary)' }}>Pick a support request</div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {!meta && !error && <div className="skeleton" style={{ height: '38px', width: '100%', borderRadius: '6px' }} />}
-          {meta?.scenarios.map(s => {
-            const active = scenarioId === s.id;
-            return (
-              <button key={s.id} onClick={() => navigate(`/sandbox/${s.id}`)} title={s.summary}
-                style={{ padding: '9px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, cursor: 'pointer',
-                  border: `1px solid ${active ? 'var(--accent)' : 'var(--border-strong)'}`,
-                  background: active ? 'var(--accent-light, #ECFEFF)' : 'var(--bg-primary)', color: active ? 'var(--accent)' : 'var(--text-primary)' }}>
-                {s.cta}{s.default ? ' ★' : ''}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {!scenarioId && meta && (
-        <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-start' }}>
-          <div style={{ fontSize: '15px', fontWeight: 600 }}>Start with the cancellation demo</div>
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-            Luna reads the order, checks your policy, and asks for your approval before acting. About 60 seconds.
-          </div>
-          <button onClick={() => navigate(`/sandbox/${meta.scenarios.find(s => s.default)?.id || 'cancel'}`)} style={{ padding: '10px 22px', borderRadius: '4px', fontWeight: 600, fontSize: '14px', background: 'var(--accent)', color: 'white', cursor: 'pointer' }}>
-            Test Luna
-          </button>
-        </div>
-      )}
-
-      {loading && <div className="skeleton" style={{ height: '260px', borderRadius: '8px' }} />}
-
-      {scenario && (
-        <div className="split-panel" style={{ display: 'flex', gap: '18px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 380px', display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
-            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: '14px', fontWeight: 600 }}>{scenario.ticket.customer.name}</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{scenario.ticket.customer.email} · sample customer</div>
-                </div>
-                <SandboxBadge>{outcome ? (outcome.ticket_status === 'resolved' ? 'Resolved' : 'Needs a human') : 'Open'} · #{scenario.ticket.id}</SandboxBadge>
-              </div>
-              <Bubble role="customer" label="Customer" body={scenario.ticket.messages[0].body} />
-              {stepsDone && !outcome && <Bubble role="ai" label="Luna · draft (not sent)" body={scenario.draft_reply} draft />}
-              {outcome?.final_reply && <Bubble role="ai" label="Luna · reply (simulated, nothing was emailed)" body={outcome.final_reply} />}
-            </div>
-            {stepsDone && !outcome && scenario.pending_action && <ApprovalCard action={scenario.pending_action} busy={busy} onDecide={decide} />}
-            {outcome && (
-              <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: outcome.ticket_status === 'resolved' ? 'var(--success, #16A34A)' : 'var(--text-primary)' }}>
-                  {outcome.ticket_status === 'resolved' ? '✓ Resolved' : 'Left open for a human'}
-                </div>
-                <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>{outcome.action_label}</div>
-                {outcome.order_after && (
-                  <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-                    Sample order #{outcome.order_after.order_number}: {outcome.order_after.cancelled_at ? 'cancelled' : outcome.order_after.fulfillment_status}, {outcome.order_after.financial_status}
-                  </div>
-                )}
-              </div>
-            )}
-            {stepsDone && (outcome || !scenario.pending_action) && (
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <button onClick={() => navigate('/sandbox')} style={{ padding: '10px 18px', borderRadius: '4px', fontWeight: 600, fontSize: '13px', border: '1px solid var(--border-strong)', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer' }}>
-                  Try another request
-                </button>
-                <Link to="/brands" style={{ padding: '10px 18px', borderRadius: '4px', fontWeight: 600, fontSize: '13px', background: 'var(--accent)', color: 'white', textDecoration: 'none' }}>
-                  Connect your store
-                </Link>
-              </div>
-            )}
-          </div>
-
-          <div style={{ flex: '1 1 300px', display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
-            <div style={card}>
-              <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '12px' }}>What Luna did</div>
-              <StepList steps={allSteps} revealed={revealed} />
-            </div>
-            {stepsDone && <Evidence evidence={scenario.evidence} />}
-          </div>
-        </div>
-      )}
-
-      <AskLuna />
-    </div>
+    <Section title="Ask your own question" description="Write what a customer might ask. She answers from the sample store only.">
+      <form className="panel panel-pad stack" onSubmit={ask}>
+        <textarea className="input" aria-label="Your question" rows={3} maxLength={500} placeholder="Do you ship free over $75?" value={message} onChange={(e) => setMessage(e.target.value)} />
+        <div className="row"><Button type="submit" variant="primary" loading={busy} disabled={!message.trim() || remaining === 0}>{busy ? 'Luna is thinking' : 'Ask Luna'}</Button>{remaining != null && <span className="small muted">{plural(remaining, 'free question')} left today</span>}</div>
+        <Result value={error} />
+        {answer && (answer.reply ? <Message who="Luna" note="From the sample store" body={answer.reply} /> : <Notice>{LIMITS[answer.reason] || "Luna couldn't finish that one. Please try again."}</Notice>)}
+      </form>
+    </Section>
   );
 }
