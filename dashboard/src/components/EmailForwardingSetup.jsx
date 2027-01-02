@@ -7,7 +7,7 @@ import { bad, Button, CopyButton, LoadError, Notice, Result, Segmented, Skeleton
 
 // Must match the version the backend records. Changing the wording of the
 // notice below means changing both.
-const CONSENT_VERSION = '2026-11-28-v1';
+const EMAIL_AI_PROCESSING_CONSENT_VERSION = '2026-11-28-v1';
 const GMAIL_FORWARDING_URL = 'https://mail.google.com/mail/u/0/#settings/fwdandpop';
 const PRIVACY_URL = 'https://www.tresolv.online/privacy';
 
@@ -45,7 +45,7 @@ export default function EmailForwardingSetup({ brandId, returnTo = 'brands', onC
 
   const createAddress = () => run(async () => { await client.post(`${base}/setup`); await reload(); }, "We couldn't create your forwarding address. Please try again.");
   const saveConsent = () => run(async () => {
-    await client.post(`${base}/consent`, { accepted: true, policy_version: CONSENT_VERSION });
+    await client.post(`${base}/consent`, { accepted: true, policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION });
     if (!(await reload())?.ai_processing_consent_recorded) throw new Error("We couldn't confirm that your agreement was saved. Please try again.");
   }, "We couldn't save your agreement. Please try again.");
   const confirmAddress = () => run(async () => {

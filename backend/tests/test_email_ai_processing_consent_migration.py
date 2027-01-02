@@ -44,5 +44,12 @@ def test_consent_endpoint_requires_affirmative_versioned_payload():
     assert "accepted: StrictBool" in route
     assert "if payload.accepted is not True" in route
     assert "payload.policy_version != EMAIL_AI_PROCESSING_CONSENT_VERSION" in route
-    assert ui.count("accepted: true") == 2
-    assert ui.count("policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION") == 2
+    # One place records consent, and only after the merchant ticks the box.
+    assert ui.count("/consent`") == 1
+    assert ui.count("accepted: true") == 1
+    assert ui.count("policy_version: EMAIL_AI_PROCESSING_CONSENT_VERSION") == 1
+    assert "const EMAIL_AI_PROCESSING_CONSENT_VERSION = '2026-11-28-v1'" in ui
+    assert "const [agreed, setAgreed] = useState(false)" in ui
+    assert "onClick={onAgree} loading={busy} disabled={!agreed}" in ui
+    # Consent comes before the steps that connect sending and turn on forwarding.
+    assert ui.index("onAgree={saveConsent}") < ui.index("onConnect={connectGmail}") < ui.index("onActivate={activate}")
